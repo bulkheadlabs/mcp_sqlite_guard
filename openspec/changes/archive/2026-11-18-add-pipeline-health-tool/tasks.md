@@ -12,21 +12,21 @@
 - [x] 2.4 Write preset configs `examples/webhook-relay.yaml` and `examples/llm-gateway.yaml` (5 checks each), embedded by the `examples` package; `tools/mkdemo` builds demos from them
 
 ## 3. Client Integration (Milestone 3)
-- [ ] 3.1 Connect the release binary to Claude Desktop via `claude_desktop_config.json` (stdio); verify tools appear (needs the user's Claude Desktop)
-- [ ] 3.2 Connect to Cursor via `.cursor/mcp.json`; verify tools appear (needs the user's Cursor)
-- [ ] 3.3 Run the demo prompt "Summarize the top failure reasons in my dead-letter queue over the last hour" and confirm results are redacted and audited (needs a client)
+- [x] 3.1 Connect the release binary to Claude Desktop via `claude_desktop_config.json` (stdio); verify tools appear: `relay-demo` and `gateway-demo` both list their three tools
+- [ ] 3.2 Connect to Cursor via `.cursor/mcp.json`; verify tools appear (deferred: not tested in v0.1.0)
+- [x] 3.3 Run the demo prompt "Summarize the top failure reasons in my dead-letter queue over the last hour": `get_pipeline_health` returned the dead letter with its email as `[EMAIL]`; a spend-by-model query and a refused `api_keys` read (`table_not_allowed`) were also run; both demo ledgers pass `-verify-audit`
 - [x] 3.4 Exercise HTTP mode with a bearer token: MCP Inspector CLI over Streamable HTTP calls `get_pipeline_health`; no token and a wrong token get 401
-- [ ] 3.5 Capture screenshots / transcript for the README (README has a tool-level transcript from a real benchmark database; client screenshots pending 3.1-3.3)
+- [ ] 3.5 Capture screenshots / transcript for the README (deferred: README keeps the tool-level transcript from a real benchmark database)
 
 ## 4. Documentation & Release
 - [x] 4.1 `README.md`: pitch, architecture diagram, install, config reference, `mcp.json` snippets (stdio + HTTP), security model and its limits, `-verify-audit`, demo
 - [x] 4.2 `SECURITY.md`: threat model summary and how to report issues
 - [x] 4.3 Local release build (`make release` → `tools/release`): `CGO_ENABLED=0` builds for linux/darwin/windows × amd64/arm64 with `SHA256SUMS` in `dist/release`
-- [ ] 4.4 Tag `v0.1.0` (after merge)
+- [x] 4.4 Tag `v0.1.0` (after merge, on the archive commit)
 
 ## 5. Verification
 - [x] 5.1 `go test -race ./...` green; full end-to-end run (built binary, Inspector CLI) against a copy of webhook-relay's `bench/out/bench.db`: presets return the expected counts, audit chain verifies, the copy's checksum is unchanged
-- [ ] 5.2 `openspec validate --strict --no-interactive` passes; archive after merge
+- [x] 5.2 `openspec validate --strict --no-interactive` passes; archive after merge
 
 ## 6. Review Fixes
 - [x] 6.1 `throughput_per_hour` newest hour first, so the row cap drops the oldest hours
