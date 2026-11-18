@@ -15,3 +15,8 @@ vet:
 
 lint: vet
 	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+.PHONY: demo
+
+demo:
+	go run ./tools/mkdemo
