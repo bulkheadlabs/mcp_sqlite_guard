@@ -176,12 +176,31 @@ func TestRateLimitExceeded(t *testing.T) {
 	}
 }
 
-func TestRateLimitDoesNotAffectResources(t *testing.T) {
+func TestRateLimitCoversResourceReads(t *testing.T) {
+	cs := connect(t, testConfig(t, 2))
+	ctx := context.Background()
+	// Resource reads and tool calls share one budget.
+	if _, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: SchemaURI}); err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	if res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_tables"}); err != nil || res.IsError {
+		t.Fatalf("tool call within budget: err=%v res=%+v", err, res)
+	}
+	_, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: SchemaURI})
+	if err == nil || !strings.Contains(err.Error(), "rate_limited") {
+		t.Fatalf("third request should be rate limited, got %v", err)
+	}
+}
+
+func TestListingIsNotRateLimited(t *testing.T) {
 	cs := connect(t, testConfig(t, 1))
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if _, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: SchemaURI}); err != nil {
-			t.Fatalf("resource read %d: %v", i+1, err)
+		if _, err := cs.ListTools(ctx, nil); err != nil {
+			t.Fatalf("tools/list %d: %v", i+1, err)
+		}
+		if _, err := cs.ListResources(ctx, nil); err != nil {
+			t.Fatalf("resources/list %d: %v", i+1, err)
 		}
 	}
 }

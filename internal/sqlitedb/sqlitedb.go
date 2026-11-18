@@ -84,9 +84,6 @@ func fileURI(abs string) string {
 // Close closes the database.
 func (d *DB) Close() error { return d.sql.Close() }
 
-// SQL exposes the underlying pool for packages that execute guarded queries.
-func (d *DB) SQL() *sql.DB { return d.sql }
-
 // ErrNotFound is returned when a table does not exist (or is not a table).
 var ErrNotFound = errors.New("table not found")
 

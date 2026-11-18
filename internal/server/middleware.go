@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,20 +47,24 @@ func (l *limiter) Allow() bool {
 	return true
 }
 
-// rateLimitMiddleware rejects tools/call requests over the limit with a tool
-// error (not a protocol error), so stdio and HTTP clients see the same thing.
+// rateLimitMiddleware puts tools/call and resources/read (both hit the target
+// database) on one shared budget. Over the limit, a tool call gets a tool
+// error, so stdio and HTTP clients see the same thing; a resource read has no
+// error-result shape, so it gets a protocol error. Listing methods are free.
 func rateLimitMiddleware(l *limiter) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if method == "tools/call" && !l.Allow() {
-				return &mcp.CallToolResult{
-					IsError: true,
-					Content: []mcp.Content{&mcp.TextContent{
-						Text: fmt.Sprintf("rate_limited: more than %d tool calls per minute; retry later", int(l.capacity)),
-					}},
-				}, nil
+			if method != "tools/call" && method != "resources/read" {
+				return next(ctx, method, req)
 			}
-			return next(ctx, method, req)
+			if l.Allow() {
+				return next(ctx, method, req)
+			}
+			msg := fmt.Sprintf("rate_limited: more than %d tool calls and resource reads per minute; retry later", int(l.capacity))
+			if method == "tools/call" {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil
+			}
+			return nil, errors.New(msg)
 		}
 	}
 }

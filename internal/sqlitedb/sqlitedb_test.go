@@ -63,6 +63,31 @@ func TestQueryOnlyIsActive(t *testing.T) {
 	}
 }
 
+// TestModeROWithoutQueryOnly proves the two read-only layers are independent:
+// even with query_only switched off on a connection, mode=ro still refuses
+// writes. If the DSN ever stops being a file: URI, SQLite silently ignores
+// mode=ro and this test fails.
+func TestModeROWithoutQueryOnly(t *testing.T) {
+	db, path := openFixture(t)
+	before := fileHash(t, path)
+	ctx := context.Background()
+	conn, err := db.sql.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = 0"); err != nil {
+		t.Fatalf("disable query_only: %v", err)
+	}
+	_, err = conn.ExecContext(ctx, "DELETE FROM jobs")
+	if err == nil || !strings.Contains(err.Error(), "readonly") {
+		t.Fatalf("write with query_only=0 must fail with a readonly error, got %v", err)
+	}
+	if fileHash(t, path) != before {
+		t.Fatal("database file changed")
+	}
+}
+
 func TestOpenMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.db")
 	_, err := OpenReadOnly(context.Background(), path, time.Second)

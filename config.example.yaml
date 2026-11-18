@@ -6,7 +6,7 @@ server:
   http_addr: "127.0.0.1:8082"     # only used when transport is "http"
   bearer_token_env: "MCP_AUTH_TOKEN" # env var holding the bearer token for http mode
   audit_db_path: "./mcp_audit.db" # separate SQLite file for the audit ledger
-  rate_limit_per_minute: 60       # max tools/call per minute; 0 disables
+  rate_limit_per_minute: 60       # max tool calls + resource reads per minute (shared); 0 disables
 
 database:
   target_db_path: "../webhook-relay/relay.db" # opened read-only

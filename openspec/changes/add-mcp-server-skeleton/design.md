@@ -14,7 +14,7 @@ access, information hiding), so the decisions are recorded here.
 - **Allowlist validated at startup:** every `allowed_tables` entry and every `masked_columns` entry (`table.column`) must exist in the target DB; startup fails with a clear error otherwise. Unknown entries would silently weaken masking.
 - **Information hiding:** schema queries read `sqlite_schema` filtered by the allowlist in Go, never by building SQL from user input. Errors returned to the client never include names of non-allowlisted tables.
 - **Bearer auth:** token read once at startup from the env var named by `server.bearer_token_env`; HTTP mode refuses to start if it is empty. Comparison via `crypto/subtle.ConstantTimeCompare`. Missing/invalid token → `401` with `WWW-Authenticate: Bearer`.
-- **Rate limiting:** a simple in-process token bucket on `tools/call` (shared across clients in the PoC). Exceeding it returns an MCP tool error, not an HTTP 429, so it behaves the same in stdio mode. Adds config key `server.rate_limit_per_minute` (default `60`, `0` = off) that is not in the original plan.
+- **Rate limiting:** a simple in-process token bucket shared by `tools/call` and `resources/read` (both hit the target DB; the schema resource runs `COUNT(*)` scans) and across clients in the PoC. Exceeding it returns an MCP tool error for tool calls (a protocol error for resource reads), not an HTTP 429, so it behaves the same in stdio mode. Adds config key `server.rate_limit_per_minute` (default `60`, `0` = off) that is not in the original plan.
 - **Logging:** `log/slog` to stderr only; stdout belongs to the stdio transport.
 
 ## Risks / Trade-offs

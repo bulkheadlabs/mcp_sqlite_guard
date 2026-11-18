@@ -23,8 +23,8 @@ The server SHALL expose an MCP resource with URI `sqlite://schema` (MIME `text/p
 - **THEN** neither the name `api_keys` nor its DDL appears anywhere in the resource content
 
 #### Scenario: Slow row count
-- **WHEN** counting rows of a table exceeds `query_timeout_ms`
-- **THEN** that table's row count is reported as unknown and the rest of the resource is still returned
+- **WHEN** counting rows does not finish within `query_timeout_ms` (one deadline shared by all row counts of a single read)
+- **THEN** the unfinished tables' row counts are reported as unknown and the rest of the resource is still returned
 
 ### Requirement: List Tables Tool
 The server SHALL expose an MCP tool `list_tables` with no required input that returns compact JSON listing each allowlisted table with its columns (name, declared type, primary-key flag) and a `masked` flag per column derived from `masked_columns`.

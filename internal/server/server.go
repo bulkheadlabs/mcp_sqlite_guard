@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -76,23 +77,42 @@ type handlers struct {
 	logger  *slog.Logger
 }
 
-// readSchema renders DDL and row counts for allowlisted tables, in config order.
-func (h *handlers) readSchema(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	var b strings.Builder
-	for i, name := range h.tables {
+// errSchemaUnavailable is returned to clients when an allowlisted table cannot
+// be described; details go to the log only.
+var errSchemaUnavailable = errors.New("schema unavailable")
+
+// describeAllowed describes every allowlisted table, in config order.
+func (h *handlers) describeAllowed(ctx context.Context) ([]*sqlitedb.Table, error) {
+	tables := make([]*sqlitedb.Table, 0, len(h.tables))
+	for _, name := range h.tables {
 		t, err := h.db.Table(ctx, name)
 		if err != nil {
 			h.logger.Error("describe allowlisted table", "table", name, "err", err)
-			return nil, fmt.Errorf("schema unavailable")
+			return nil, errSchemaUnavailable
 		}
+		tables = append(tables, t)
+	}
+	return tables, nil
+}
+
+// readSchema renders DDL and row counts for allowlisted tables, in config order.
+// All row counts of one read share a single query_timeout_ms deadline, so a
+// read costs at most one timeout; counts not finished in time are "unknown".
+func (h *handlers) readSchema(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	tables, err := h.describeAllowed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	var b strings.Builder
+	for i, t := range tables {
 		rows := "unknown"
-		cctx, cancel := context.WithTimeout(ctx, h.timeout)
 		if n, err := h.db.RowCount(cctx, t.Name); err == nil {
 			rows = fmt.Sprint(n)
 		} else {
 			h.logger.Warn("row count failed", "table", t.Name, "err", err)
 		}
-		cancel()
 		if i > 0 {
 			b.WriteString("\n")
 		}
@@ -124,13 +144,12 @@ type listTablesOutput struct {
 }
 
 func (h *handlers) listTables(ctx context.Context, _ *mcp.CallToolRequest, _ listTablesInput) (*mcp.CallToolResult, listTablesOutput, error) {
-	out := listTablesOutput{Tables: make([]tableInfo, 0, len(h.tables))}
-	for _, name := range h.tables {
-		t, err := h.db.Table(ctx, name)
-		if err != nil {
-			h.logger.Error("describe allowlisted table", "table", name, "err", err)
-			return nil, listTablesOutput{}, fmt.Errorf("schema unavailable")
-		}
+	tables, err := h.describeAllowed(ctx)
+	if err != nil {
+		return nil, listTablesOutput{}, err
+	}
+	out := listTablesOutput{Tables: make([]tableInfo, 0, len(tables))}
+	for _, t := range tables {
 		ti := tableInfo{Name: t.Name, Columns: make([]columnInfo, 0, len(t.Columns))}
 		for _, c := range t.Columns {
 			ti.Columns = append(ti.Columns, columnInfo{

@@ -158,6 +158,18 @@ func TestTransportFlagOverridesConfig(t *testing.T) {
 	}
 }
 
+func TestVersionPrintsToStdout(t *testing.T) {
+	env, logs := testEnv(nil)
+	var out bytes.Buffer
+	env.stdout = nopWriteCloser{&out}
+	if err := run(context.Background(), []string{"-version"}, env); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != version {
+		t.Fatalf("stdout = %q, want %q (stderr: %q)", out.String(), version, logs.b.String())
+	}
+}
+
 func TestStartupFailsOnPolicyMismatch(t *testing.T) {
 	cfgPath := writeConfig(t, "stdio", "jobs", "jobz")
 	env, _ := testEnv(func(string) string { return "" })

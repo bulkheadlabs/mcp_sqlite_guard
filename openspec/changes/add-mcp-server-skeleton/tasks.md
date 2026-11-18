@@ -1,7 +1,7 @@
 ## 1. Repository Setup
 - [x] 1.1 `go mod init github.com/velocebackend/mcp_sqlite_guard`; add `go-sdk/mcp` (v1.8.0), `modernc.org/sqlite` (v1.62.0), `go.yaml.in/yaml/v3`
 - [x] 1.2 Add `.gitignore` (binaries, `*.db`, `*.db-wal`, `*.db-shm`, `dist/`), `.editorconfig` (LF), `Makefile` with `build`, `test`, `vet`, `lint`
-- [x] 1.3 Add `internal/testutil/testdata/fixture.sql` (embedded) + helper that builds a temp SQLite DB with `jobs`, `dead_letters`, and a hidden `api_keys` table seeded with fake PII
+- [x] 1.3 Add `internal/fixture` (embedded `fixture.sql`, also used by `tools/mkdemo`) + `internal/testutil` helper that builds a temp SQLite DB with `jobs`, `dead_letters`, and a hidden `api_keys` table seeded with fake PII
 - [x] 1.4 CI workflow (`.github/workflows/ci.yml`): gofmt, `go vet`, `staticcheck`, `go test -race ./...`, cross-build linux/darwin/windows × amd64/arm64 with `CGO_ENABLED=0` (first run happens on the PR)
 
 ## 2. Configuration (`internal/config`)
@@ -20,7 +20,7 @@
 - [x] 4.2 Stdio transport wiring via `mcp.IOTransport` over stdin/stdout (injectable for in-process tests)
 - [x] 4.3 HTTP transport via `mcp.NewStreamableHTTPHandler` mounted at `/mcp`; refuse to start without token
 - [x] 4.4 Bearer middleware (constant-time compare, `401` + `WWW-Authenticate`); `httptest` cases: missing / wrong / correct token
-- [x] 4.5 Token-bucket rate limiter around tool handlers; test that call N+1 in a minute is rejected
+- [x] 4.5 Token-bucket rate limiter shared by tool calls and resource reads; test that request N+1 in a minute is rejected
 
 ## 5. Schema Discovery
 - [x] 5.1 Write failing in-memory client/server tests for `sqlite://schema` and `list_tables` (incl. hidden-table leak check: assert `api_keys` never appears)

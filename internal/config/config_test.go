@@ -122,6 +122,8 @@ func TestValidation(t *testing.T) {
 		{"missing allowlist", base("", ""), "at least one table"},
 		{"max_rows too high", base("", "  allowed_tables: [jobs]\n  max_rows: 5000\n"), "max_rows"},
 		{"max_rows negative", base("", "  allowed_tables: [jobs]\n  max_rows: -1\n"), "max_rows"},
+		{"max_rows explicit zero", base("", "  allowed_tables: [jobs]\n  max_rows: 0\n"), "max_rows"},
+		{"timeout explicit zero", base("", "  allowed_tables: [jobs]\n  query_timeout_ms: 0\n"), "query_timeout_ms"},
 		{"timeout too low", base("", "  allowed_tables: [jobs]\n  query_timeout_ms: 10\n"), "query_timeout_ms"},
 		{"timeout too high", base("", "  allowed_tables: [jobs]\n  query_timeout_ms: 600000\n"), "query_timeout_ms"},
 		{"masked column without table", base("", "  allowed_tables: [jobs]\n  masked_columns: [ingest_secret]\n"), "table.column"},

@@ -69,7 +69,7 @@ func run(ctx context.Context, args []string, env runEnv) error {
 		return err
 	}
 	if *showVersion {
-		fmt.Fprintln(env.stderr, version)
+		fmt.Fprintln(env.stdout, version)
 		return nil
 	}
 

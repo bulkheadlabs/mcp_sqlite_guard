@@ -80,7 +80,9 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-	var cfg Config
+	// Numeric defaults are set before decoding so that an explicit value,
+	// including 0, always overrides them and is then range-checked.
+	cfg := Config{Database: Database{MaxRows: DefaultMaxRows, QueryTimeoutMS: DefaultQueryTimeoutMS}}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
@@ -93,8 +95,9 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// applyDefaults fills empty string settings; an empty string means "unset".
 func (c *Config) applyDefaults() {
-	s, d := &c.Server, &c.Database
+	s := &c.Server
 	if s.Transport == "" {
 		s.Transport = DefaultTransport
 	}
@@ -106,12 +109,6 @@ func (c *Config) applyDefaults() {
 	}
 	if s.AuditDBPath == "" {
 		s.AuditDBPath = DefaultAuditDBPath
-	}
-	if d.MaxRows == 0 {
-		d.MaxRows = DefaultMaxRows
-	}
-	if d.QueryTimeoutMS == 0 {
-		d.QueryTimeoutMS = DefaultQueryTimeoutMS
 	}
 }
 
