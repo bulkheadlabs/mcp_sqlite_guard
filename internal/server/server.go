@@ -30,6 +30,7 @@ type Options struct {
 	Audit   Auditor // required: every tools/call is recorded here
 	Logger  *slog.Logger
 	Version string
+	Now     func() time.Time // clock for the health window; defaults to time.Now
 }
 
 // New builds an MCP server exposing the schema resource and the list_tables
@@ -48,6 +49,8 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 		timeout: timeout,
 		scrub:   db.PIIRedactionEnabled(),
 		logger:  opts.Logger,
+		health:  opts.Config.Health,
+		now:     opts.Now,
 		guard: guard.New(opts.DB, guard.Policy{
 			AllowedTables: db.AllowedTables,
 			Masked:        db.MaskedSet(),
@@ -55,8 +58,16 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 			Timeout:       timeout,
 		}),
 	}
+	if h.now == nil {
+		h.now = time.Now
+	}
 	if err := h.guard.Verify(ctx); err != nil {
 		return nil, fmt.Errorf("masking policy does not fit the target database: %w", err)
+	}
+	if h.health != nil {
+		if err := h.verifyHealthChecks(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: Name, Version: opts.Version}, &mcp.ServerOptions{
@@ -71,7 +82,7 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 	})
 
 	if limit := opts.Config.Server.RateLimit(); limit > 0 {
-		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now)))
+		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now), h.requestCost))
 	}
 	// Added last, so it wraps the rate limiter and audits refused calls too.
 	srv.AddReceivingMiddleware(auditMiddleware(opts.Audit, opts.Logger, time.Now))
@@ -100,7 +111,25 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
 	}, h.queryReadonly)
 
+	if h.health != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        HealthToolName,
+			Description: healthDescription(h.health),
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
+		}, h.pipelineHealth)
+	}
+
 	return srv, nil
+}
+
+// requestCost is the rate-limit cost of a request: the number of queries it
+// runs against the target database. A health call runs every check.
+func (h *handlers) requestCost(req mcp.Request) int {
+	if ctr, ok := req.(*mcp.CallToolRequest); ok && h.health != nil &&
+		ctr.Params != nil && ctr.Params.Name == HealthToolName {
+		return len(h.health.Checks)
+	}
+	return 1
 }
 
 type handlers struct {
@@ -111,6 +140,8 @@ type handlers struct {
 	timeout time.Duration
 	scrub   bool // regex PII scrubbing on
 	logger  *slog.Logger
+	health  *config.Health // nil: no health tool
+	now     func() time.Time
 }
 
 // errSchemaUnavailable is returned to clients when an allowlisted table cannot

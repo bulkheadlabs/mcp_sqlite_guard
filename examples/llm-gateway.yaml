@@ -1,0 +1,79 @@
+# mcp-sqlite-guard preset for an llm-gateway database.
+# Copy it, set target_db_path (and audit_db_path), and start one server per database.
+#
+# llm-gateway logs one row per request in `request_logs` (no prompt or completion
+# text). `ts` is Unix milliseconds. `schema_migrations` stays hidden.
+
+server:
+  transport: "stdio"
+  audit_db_path: "./gateway_audit.db" # separate file; never the target database
+  rate_limit_per_minute: 60
+
+database:
+  target_db_path: "/path/to/llm-gateway/gateway.db"
+  max_rows: 100
+  query_timeout_ms: 2000
+  allowed_tables: ["request_logs"]
+  masked_columns: []
+  pii_redaction: true
+
+health:
+  time_format: unix_ms
+  checks:
+    - name: spend_by_model
+      description: Requests, tokens, cost and cache savings in the window, by provider and model.
+      sql: |
+        SELECT provider, upstream_model, COUNT(*) AS requests,
+               SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
+               ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(SUM(saved_usd), 4) AS saved_usd
+        FROM request_logs
+        WHERE ts >= :since
+        GROUP BY provider, upstream_model
+        ORDER BY cost_usd DESC
+        LIMIT 20
+
+    - name: errors
+      description: Failed requests in the window, by status code, error code and provider.
+      sql: |
+        SELECT status_code, error_code, provider, COUNT(*) AS requests
+        FROM request_logs
+        WHERE ts >= :since AND (status_code >= 400 OR error_code <> '')
+        GROUP BY status_code, error_code, provider
+        ORDER BY requests DESC
+        LIMIT 20
+
+    - name: rates
+      description: Overall request count with error, failover and cache-hit percentages for the window.
+      sql: |
+        SELECT COUNT(*) AS requests,
+               ROUND(100.0 * SUM(status_code >= 400) / MAX(COUNT(*), 1), 2) AS error_pct,
+               ROUND(100.0 * SUM(failover_from <> '') / MAX(COUNT(*), 1), 2) AS failover_pct,
+               ROUND(100.0 * SUM(cache_status = 'HIT') / MAX(COUNT(*), 1), 2) AS cache_hit_pct
+        FROM request_logs
+        WHERE ts >= :since
+
+    - name: latency_by_provider
+      description: Latency of successful requests in the window, by provider; p95 is approximate (percent rank).
+      sql: |
+        WITH r AS (
+          SELECT provider, latency_ms,
+                 PERCENT_RANK() OVER (PARTITION BY provider ORDER BY latency_ms) AS pr
+          FROM request_logs
+          WHERE ts >= :since AND status_code < 400
+        )
+        SELECT provider, COUNT(*) AS requests, CAST(ROUND(AVG(latency_ms)) AS INTEGER) AS avg_ms,
+               MIN(CASE WHEN pr >= 0.95 THEN latency_ms END) AS p95_ms, MAX(latency_ms) AS max_ms
+        FROM r
+        GROUP BY provider
+        ORDER BY requests DESC
+
+    - name: spend_by_key
+      description: Requests and cost in the window, by API key name ('' = unrecognised key).
+      sql: |
+        SELECT key_name, COUNT(*) AS requests, ROUND(SUM(cost_usd), 4) AS cost_usd,
+               SUM(status_code >= 400) AS errors
+        FROM request_logs
+        WHERE ts >= :since
+        GROUP BY key_name
+        ORDER BY cost_usd DESC
+        LIMIT 20

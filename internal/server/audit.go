@@ -30,6 +30,7 @@ type callInfo struct {
 	mu      sync.Mutex
 	rows    int
 	blocked string
+	sql     string // what to record as raw_sql when the tool has no "sql" argument
 }
 
 func (c *callInfo) setRows(n int) {
@@ -44,10 +45,16 @@ func (c *callInfo) setBlocked(reason string) {
 	c.mu.Unlock()
 }
 
-func (c *callInfo) get() (int, string) {
+func (c *callInfo) setSQL(s string) {
+	c.mu.Lock()
+	c.sql = s
+	c.mu.Unlock()
+}
+
+func (c *callInfo) get() (rows int, blocked, sql string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.rows, c.blocked
+	return c.rows, c.blocked, c.sql
 }
 
 type callInfoKey struct{}
@@ -87,7 +94,11 @@ func auditMiddleware(a Auditor, logger *slog.Logger, now func() time.Time) mcp.M
 					e.SQL = sqlArgument(ctr.Params.Arguments)
 				}
 			}
-			e.Rows, e.Blocked = info.get()
+			var sqlOverride string
+			e.Rows, e.Blocked, sqlOverride = info.get()
+			if sqlOverride != "" {
+				e.SQL = sqlOverride
+			}
 			if e.Blocked == "" {
 				if r, ok := res.(*mcp.CallToolResult); err != nil || (ok && r.IsError) {
 					e.Blocked = reasonError

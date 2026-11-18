@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -40,6 +41,31 @@ const (
 type Config struct {
 	Server   Server   `yaml:"server"`
 	Database Database `yaml:"database"`
+	Health   *Health  `yaml:"health"` // nil: no get_pipeline_health tool
+}
+
+// Time formats for the :since parameter of health checks. Text formats must
+// match how the column stores time exactly, because SQLite compares text
+// byte by byte: "2026-11-17 13:00" sorts before "2026-11-17T12:00".
+const (
+	TimeUnixMS   = "unix_ms"  // Unix milliseconds (webhook-relay, llm-gateway)
+	TimeUnix     = "unix"     // Unix seconds
+	TimeDatetime = "datetime" // SQLite's datetime() text, UTC: 2006-01-02 15:04:05
+	TimeISO8601  = "iso8601"  // RFC 3339, UTC: 2006-01-02T15:04:05Z
+)
+
+// Health configures the get_pipeline_health tool.
+type Health struct {
+	TimeFormat string        `yaml:"time_format"`
+	Checks     []HealthCheck `yaml:"checks"`
+}
+
+// HealthCheck is one operator-authored read query. Its SQL may use the
+// named parameter :since, the start of the requested window.
+type HealthCheck struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	SQL         string `yaml:"sql"`
 }
 
 // Server holds transport, auth and audit settings.
@@ -80,17 +106,23 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
+	return Parse(data, path)
+}
+
+// Parse decodes, defaults and validates a config document; name is used in
+// error messages.
+func Parse(data []byte, name string) (*Config, error) {
 	// Numeric defaults are set before decoding so that an explicit value,
 	// including 0, always overrides them and is then range-checked.
 	cfg := Config{Database: Database{MaxRows: DefaultMaxRows, QueryTimeoutMS: DefaultQueryTimeoutMS}}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("parse config %s: %w", path, err)
+		return nil, fmt.Errorf("parse config %s: %w", name, err)
 	}
 	cfg.applyDefaults()
 	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid config %s: %w", path, err)
+		return nil, fmt.Errorf("invalid config %s: %w", name, err)
 	}
 	return &cfg, nil
 }
@@ -109,6 +141,9 @@ func (c *Config) applyDefaults() {
 	}
 	if s.AuditDBPath == "" {
 		s.AuditDBPath = DefaultAuditDBPath
+	}
+	if c.Health != nil && c.Health.TimeFormat == "" {
+		c.Health.TimeFormat = TimeUnixMS
 	}
 }
 
@@ -156,7 +191,45 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("database.masked_columns entry %q refers to a table that is not in allowed_tables", mc))
 		}
 	}
+	if c.Health != nil {
+		errs = append(errs, c.Health.validate()...)
+	}
 	return errors.Join(errs...)
+}
+
+// checkName is what a health check name may look like: it becomes a JSON key
+// and part of "<check>.<column>" in pii_redacted_fields.
+var checkName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+func (h *Health) validate() []error {
+	var errs []error
+	switch h.TimeFormat {
+	case TimeUnixMS, TimeUnix, TimeDatetime, TimeISO8601:
+	default:
+		errs = append(errs, fmt.Errorf("health.time_format must be %q, %q, %q or %q, got %q", TimeUnixMS, TimeUnix, TimeDatetime, TimeISO8601, h.TimeFormat))
+	}
+	if len(h.Checks) == 0 {
+		errs = append(errs, errors.New("health.checks must list at least one check"))
+	}
+	seen := map[string]bool{}
+	for i, c := range h.Checks {
+		if c.Name == "" {
+			errs = append(errs, fmt.Errorf("health check %d: name is required", i+1))
+			continue
+		}
+		if !checkName.MatchString(c.Name) {
+			errs = append(errs, fmt.Errorf("health check %q: name must be lower-case letters, digits and _ (at most 64)", c.Name))
+		}
+		key := strings.ToLower(c.Name)
+		if seen[key] {
+			errs = append(errs, fmt.Errorf("health.checks: duplicate check name %q", c.Name))
+		}
+		seen[key] = true
+		if strings.TrimSpace(c.SQL) == "" {
+			errs = append(errs, fmt.Errorf("health check %q: sql is required", c.Name))
+		}
+	}
+	return errs
 }
 
 // SetTransport overrides the configured transport (used by the -transport flag).

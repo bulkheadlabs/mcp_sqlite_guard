@@ -1,0 +1,73 @@
+# mcp-sqlite-guard preset for a webhook-relay database (relay.db).
+# Copy it, set target_db_path (and audit_db_path), and start one server per database.
+#
+# webhook-relay keeps everything in one `jobs` table; dead letters are jobs with
+# status = 'dead_letter'. Times are Unix milliseconds. `payload` is a BLOB and is
+# only ever returned as "<blob:N bytes>".
+
+server:
+  transport: "stdio"
+  audit_db_path: "./relay_audit.db"   # separate file; never the target database
+  rate_limit_per_minute: 60
+
+database:
+  target_db_path: "/path/to/webhook-relay/relay.db"
+  max_rows: 100
+  query_timeout_ms: 2000
+  allowed_tables: ["jobs"]
+  masked_columns: []                  # the relay stores no secrets in jobs; payloads are BLOBs
+  pii_redaction: true
+
+health:
+  time_format: unix_ms
+  checks:
+    - name: jobs_by_status
+      description: Jobs received in the window, by status (pending, processing, completed, dead_letter).
+      sql: |
+        SELECT status, COUNT(*) AS jobs
+        FROM jobs
+        WHERE created_at >= :since
+        GROUP BY status
+        ORDER BY jobs DESC
+
+    - name: dead_letter_top_errors
+      description: Most common last errors of jobs dead-lettered in the window.
+      sql: |
+        SELECT last_status_code, substr(last_error, 1, 200) AS last_error, COUNT(*) AS jobs,
+               strftime('%Y-%m-%dT%H:%M:%SZ', MAX(updated_at) / 1000, 'unixepoch') AS last_seen
+        FROM jobs
+        WHERE status = 'dead_letter' AND updated_at >= :since
+        GROUP BY 1, 2
+        ORDER BY jobs DESC
+        LIMIT 10
+
+    - name: dead_letters_by_route
+      description: Dead-lettered jobs in the window, by route.
+      sql: |
+        SELECT route, COUNT(*) AS dead_letters, MAX(attempts) AS max_attempts
+        FROM jobs
+        WHERE status = 'dead_letter' AND updated_at >= :since
+        GROUP BY route
+        ORDER BY dead_letters DESC
+        LIMIT 10
+
+    - name: backlog
+      description: Jobs waiting now (whatever the window), and how overdue the oldest one is.
+      sql: |
+        SELECT COUNT(*) AS pending,
+               SUM(next_run_at <= unixepoch() * 1000) AS due_now,
+               (unixepoch() * 1000 - MIN(next_run_at)) / 1000 AS oldest_due_seconds_ago
+        FROM jobs
+        WHERE status = 'pending'
+
+    - name: throughput_per_hour
+      description: Jobs received per hour in the window, newest hour first, with how many completed and dead-lettered.
+      sql: |
+        SELECT strftime('%Y-%m-%dT%H:00Z', created_at / 1000, 'unixepoch') AS hour,
+               COUNT(*) AS received,
+               SUM(status = 'completed') AS completed,
+               SUM(status = 'dead_letter') AS dead_lettered
+        FROM jobs
+        WHERE created_at >= :since
+        GROUP BY hour
+        ORDER BY hour DESC

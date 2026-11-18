@@ -39,12 +39,15 @@ Request pipeline (one direction, each stage a separate package under `internal/`
 ```
 cmd/mcp-sqlite-guard      flags, config load, wiring, transport selection
 internal/config           YAML load + validation + defaults
-internal/server           MCP server, tool/resource registration, auth + rate-limit middleware
-internal/guard            SQL policy: lexical checks, allowlist verification, LIMIT wrapping
-internal/sqlitedb         read-only connection, schema introspection, query execution
-internal/redact           masked-column + regex PII scrubbing
+internal/server           MCP server, tools (list_tables, query_readonly, get_pipeline_health),
+                          shared redaction stage, audit + rate-limit middleware, HTTP bearer auth
+internal/guard            SQL policy: lexical checks, query-plan allowlist, masking shadows, LIMIT wrapping, execution
+internal/sqlitedb         read-only connection, schema introspection
+internal/redact           regex PII scrubbing, masked-value reporting
 internal/audit            audit.db ledger with hash chain
-internal/health           get_pipeline_health preset queries
+internal/fixture          seeded databases: synthetic guard fixture, real webhook-relay and llm-gateway schemas
+examples/                 health-check presets (embedded, also used by tests and tools/mkdemo)
+tools/mkdemo, tools/release   demo databases + configs; local cross-platform release builds
 ```
 
 - Defense in depth: the guard rejects bad SQL, *and* the connection is physically read-only (`mode=ro` + `PRAGMA query_only=ON`), so a guard bug alone cannot cause a write.

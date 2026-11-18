@@ -44,7 +44,30 @@ func connect(t *testing.T, cfg *config.Config) *mcp.ClientSession {
 
 // connectWith is connect with an explicit Auditor; nil means a fresh ledger,
 // whose path is returned.
-func connectWith(t *testing.T, cfg *config.Config, a Auditor) (*mcp.ClientSession, string) {
+func connectWith(t *testing.T, cfg *config.Config, a Auditor, opts ...func(*Options)) (*mcp.ClientSession, string) {
+	t.Helper()
+	srv, ledgerPath, err := buildServer(t, cfg, a, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs, ledgerPath
+}
+
+// buildServer opens cfg's target read-only and builds the server, auditing to
+// a (nil: fresh) Auditor, with opts applied to the Options last. It returns
+// New's error so tests can check startup refusals.
+func buildServer(t *testing.T, cfg *config.Config, a Auditor, opts ...func(*Options)) (*mcp.Server, string, error) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sqlitedb.OpenReadOnly(ctx, cfg.Database.TargetDBPath, time.Second)
@@ -62,22 +85,12 @@ func connectWith(t *testing.T, cfg *config.Config, a Auditor) (*mcp.ClientSessio
 		t.Cleanup(func() { l.Close() })
 		a = l
 	}
-	srv, err := New(ctx, Options{Config: cfg, DB: db, Audit: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test"})
-	if err != nil {
-		t.Fatal(err)
+	o := Options{Config: cfg, DB: db, Audit: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test"}
+	for _, opt := range opts {
+		opt(&o)
 	}
-
-	st, ct := mcp.NewInMemoryTransports()
-	if _, err := srv.Connect(ctx, st, nil); err != nil {
-		t.Fatal(err)
-	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
-	cs, err := client.Connect(ctx, ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cs.Close() })
-	return cs, ledgerPath
+	srv, err := New(ctx, o)
+	return srv, ledgerPath, err
 }
 
 func TestSchemaResource(t *testing.T) {
@@ -250,6 +263,26 @@ func TestLimiterRefills(t *testing.T) {
 	}
 	if l.Allow() {
 		t.Fatal("only one token should have been refilled")
+	}
+}
+
+func TestLimiterAllowN(t *testing.T) {
+	now := time.Unix(0, 0)
+	l := newLimiter(10, func() time.Time { return now })
+	for i := range 2 {
+		if !l.AllowN(4) {
+			t.Fatalf("AllowN(4) #%d denied; 8 of 10 tokens should be available", i+1)
+		}
+	}
+	if l.AllowN(4) {
+		t.Fatal("AllowN(4) with 2 tokens left must be refused")
+	}
+	if !l.AllowN(2) {
+		t.Fatal("a refused AllowN must not consume tokens")
+	}
+	now = now.Add(time.Minute) // full again
+	if !l.AllowN(50) || l.Allow() {
+		t.Fatal("a cost above capacity is capped at capacity and empties the bucket")
 	}
 }
 

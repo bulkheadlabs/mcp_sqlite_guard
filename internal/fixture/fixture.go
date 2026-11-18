@@ -1,7 +1,14 @@
-// Package fixture holds the seeded demo/test database modelled on
-// webhook-relay's relay.db: allowlistable `jobs` and `dead_letters` tables and
-// a hidden `api_keys` table, all with fake PII. It is used by tests (via
-// internal/testutil) and by tools/mkdemo.
+// Package fixture holds seeded databases for tests and the demo:
+//
+//   - Create: a synthetic database for the guard tests, with allowlistable
+//     `jobs` (including a secret column to mask) and `dead_letters` tables, a
+//     hidden `api_keys` table and a view over it. It is NOT the real
+//     webhook-relay schema.
+//   - CreateRelay and CreateGateway: the real webhook-relay and llm-gateway
+//     schemas with sample rows, used by the health-check presets and
+//     tools/mkdemo.
+//
+// All PII in them is fake.
 package fixture
 
 import (
@@ -13,14 +20,28 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:embed fixture.sql
-var schemaSQL string
+var (
+	//go:embed fixture.sql
+	syntheticSQL string
+	//go:embed relay.sql
+	relaySQL string
+	//go:embed gateway.sql
+	gatewaySQL string
+)
 
-// HiddenTable is a table present in the fixture that is never allowlisted.
+// HiddenTable is a table present in the synthetic fixture that is never allowlisted.
 const HiddenTable = "api_keys"
 
-// Create writes the seeded fixture database to path, which must not exist yet.
-func Create(path string) error {
+// Create writes the synthetic guard-test database to path, which must not exist yet.
+func Create(path string) error { return create(path, syntheticSQL) }
+
+// CreateRelay writes a webhook-relay database (real schema, sample rows) to path.
+func CreateRelay(path string) error { return create(path, relaySQL) }
+
+// CreateGateway writes an llm-gateway database (real schema, sample rows) to path.
+func CreateGateway(path string) error { return create(path, gatewaySQL) }
+
+func create(path, schema string) error {
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("fixture db %s already exists", path)
 	}
@@ -29,8 +50,8 @@ func Create(path string) error {
 		return fmt.Errorf("open fixture db: %w", err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(schemaSQL); err != nil {
-		return fmt.Errorf("seed fixture db: %w", err)
+	if _, err := db.Exec(schema); err != nil {
+		return fmt.Errorf("seed fixture db %s: %w", path, err)
 	}
 	return nil
 }

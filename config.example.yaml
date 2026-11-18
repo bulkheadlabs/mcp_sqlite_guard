@@ -9,12 +9,23 @@ server:
   rate_limit_per_minute: 60       # max tool calls + resource reads per minute (shared); 0 disables
 
 database:
-  target_db_path: "../webhook-relay/relay.db" # opened read-only
+  target_db_path: "/path/to/relay.db" # opened read-only; use an absolute path
   max_rows: 100                   # hard row cap per query (1..1000)
   query_timeout_ms: 2000          # per-query timeout (100..60000)
   allowed_tables:                 # only these tables are visible to the model
     - "jobs"
-    - "dead_letters"
-  masked_columns:                 # "table.column" values never leave the process in clear text
-    - "jobs.ingest_secret"
+  masked_columns: []              # "table.column" values that always read as "[MASKED]", e.g. ["jobs.idempotency_key"]
   pii_redaction: true             # regex scrubbing of emails, phones, cards, tokens
+
+# Optional: the get_pipeline_health tool (zero-SQL summary for the model). Omit the
+# section and the tool is not offered. Every check runs through the same guard as
+# query_readonly; the server refuses to start if one is invalid. Ready-made presets:
+# examples/webhook-relay.yaml and examples/llm-gateway.yaml.
+#
+# health:
+#   time_format: "unix_ms"        # how :since is bound; match the column: "unix_ms", "unix" (seconds),
+#                                 # "datetime" (SQLite datetime() text) or "iso8601" (2026-11-17T12:00:00Z)
+#   checks:
+#     - name: "jobs_by_status"     # lower-case letters, digits and _
+#       description: "Jobs received in the window, by status."
+#       sql: "SELECT status, COUNT(*) AS jobs FROM jobs WHERE created_at >= :since GROUP BY status"
