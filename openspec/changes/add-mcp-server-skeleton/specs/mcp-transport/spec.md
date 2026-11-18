@@ -33,12 +33,16 @@ In `http` mode every request to `/mcp` MUST carry `Authorization: Bearer <token>
 - **WHEN** the server is started with `-transport http` and `MCP_AUTH_TOKEN` is empty
 - **THEN** the process exits non-zero without listening on any port
 
-### Requirement: Tool Call Rate Limiting
-The server SHALL limit `tools/call` invocations to `server.rate_limit_per_minute` per minute (token bucket), returning an MCP tool error when the limit is exceeded; a value of `0` disables limiting.
+### Requirement: Request Rate Limiting
+The server SHALL limit the requests that touch the target database, `tools/call` and `resources/read`, to a shared budget of `server.rate_limit_per_minute` per minute (token bucket); a value of `0` disables limiting. Over the limit, a tool call SHALL return an MCP tool error and a resource read SHALL return a protocol error, both with reason `rate_limited`. Listing methods (`tools/list`, `resources/list`) SHALL NOT be limited.
 
-#### Scenario: Limit exceeded
+#### Scenario: Tool call limit exceeded
 - **WHEN** a client makes more tool calls in one minute than the configured limit
 - **THEN** the excess calls return a tool error stating the rate limit was exceeded and no query is executed
+
+#### Scenario: Schema reads share the budget
+- **WHEN** a client repeatedly reads `sqlite://schema` beyond the configured limit
+- **THEN** the excess reads fail with `rate_limited` and no row counts are executed
 
 ### Requirement: Graceful Shutdown
 The server SHALL shut down cleanly on SIGINT/SIGTERM, closing database handles and finishing in-flight requests within 5 seconds.
