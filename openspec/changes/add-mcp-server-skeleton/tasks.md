@@ -29,6 +29,6 @@
 
 ## 6. Verification
 - [x] 6.1 `go test -race ./...` green; `go vet` + `staticcheck` clean
-- [ ] 6.2 Manual check with MCP Inspector in stdio mode (`npx @modelcontextprotocol/inspector ./mcp-sqlite-guard -config config.example.yaml`) — not run yet; release binary smoke-tested over stdio with raw JSON-RPC instead (initialize, tools/list, resources/read, list_tables; stdout JSON-RPC only; hidden table absent)
-- [ ] 6.3 Manual check with MCP Inspector against HTTP mode with and without bearer token — not run yet; release binary smoke-tested with curl instead (no token 401, wrong token 401, correct token 200 + Mcp-Session-Id)
+- [x] 6.2 Manual check with MCP Inspector in stdio mode — Inspector 2.15.0 CLI (`mcp-inspector --cli ./mcp-sqlite-guard -config <cfg> --method ...`): tools/list, resources/list, resources/read `sqlite://schema`, tools/call `list_tables` all OK; only allowlisted tables visible; also smoke-tested with raw JSON-RPC (stdout carries JSON-RPC only)
+- [x] 6.3 Manual check with MCP Inspector against HTTP mode with and without bearer token — no token / wrong token: 401, Inspector reports `auth_required`; correct token (`--header "Authorization: Bearer ..."`): `list_tables` OK with `ingest_secret` masked; curl confirms 401/401/200 + `Mcp-Session-Id`; target DB hash unchanged
 - [x] 6.4 Confirm `CGO_ENABLED=0` release build size (target ~15 MiB) and record it: windows/amd64 12.8 MiB, linux/amd64 12.7 MiB (`-trimpath -ldflags "-s -w"`)
