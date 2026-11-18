@@ -1,0 +1,15 @@
+# binaries
+/mcp-sqlite-guard
+/mcp-sqlite-guard.exe
+/dist/
+*.test
+*.out
+
+# databases (fixtures are generated at test time)
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# local config
+/config.yaml

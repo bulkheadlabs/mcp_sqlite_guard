@@ -1,0 +1,20 @@
+# mcp-sqlite-guard configuration.
+# Copy to config.yaml and adjust. Unknown keys are rejected at startup.
+
+server:
+  transport: "stdio"              # "stdio" (Claude Desktop / Cursor) or "http" (remote agents)
+  http_addr: "127.0.0.1:8082"     # only used when transport is "http"
+  bearer_token_env: "MCP_AUTH_TOKEN" # env var holding the bearer token for http mode
+  audit_db_path: "./mcp_audit.db" # separate SQLite file for the audit ledger
+  rate_limit_per_minute: 60       # max tools/call per minute; 0 disables
+
+database:
+  target_db_path: "../webhook-relay/relay.db" # opened read-only
+  max_rows: 100                   # hard row cap per query (1..1000)
+  query_timeout_ms: 2000          # per-query timeout (100..60000)
+  allowed_tables:                 # only these tables are visible to the model
+    - "jobs"
+    - "dead_letters"
+  masked_columns:                 # "table.column" values never leave the process in clear text
+    - "jobs.ingest_secret"
+  pii_redaction: true             # regex scrubbing of emails, phones, cards, tokens
