@@ -244,14 +244,14 @@ func TestPlanBackstop(t *testing.T) {
 		"SELECT secret FROM t WHERE secret > ''",            // covering index on secret
 		"SELECT id FROM t WHERE substr(secret, 1, 1) = 'h'", // expression index over the masked column
 	} {
-		err := g.checkPlan(ctx, conn, q, snap)
+		err := g.checkPlan(ctx, conn, q, snap, nil)
 		wantBlocked(t, err, ReasonMaskedColumnReference)
 	}
 	for _, q := range []string{
 		"SELECT id, a FROM t",
 		"SELECT id FROM t WHERE lower(a) = 'x'", // expression index over an unmasked column
 	} {
-		if err := g.checkPlan(ctx, conn, q, snap); err != nil {
+		if err := g.checkPlan(ctx, conn, q, snap, nil); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -518,5 +518,27 @@ func TestSnapshotCachedUntilSchemaChanges(t *testing.T) {
 	}
 	if g.cached == first || strings.Join(res.Columns, ",") != "id,secret,extra" {
 		t.Fatalf("snapshot not refreshed: columns = %v", res.Columns)
+	}
+}
+
+func TestQueryArgsAndCheck(t *testing.T) {
+	g := newFixtureGuard(t)
+	ctx := context.Background()
+	q := "SELECT count(*) AS n FROM jobs WHERE created_at >= :since"
+	res, err := g.Query(ctx, q, 0, sql.Named("since", 1763420100))
+	if err != nil || res.Rows[0][0] != int64(2) {
+		t.Fatalf("rows=%v err=%v", res, err)
+	}
+	if err := g.Check(ctx, q, sql.Named("since", 0)); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	for sqlText, reason := range map[string]string{
+		"SELECT * FROM api_keys":      ReasonTableNotAllowed,
+		"SELECT * FROM key_owners":    ReasonTableNotAllowed,
+		"DELETE FROM jobs":            ReasonNotSelect,
+		"SELECT nope FROM jobs":       ReasonSQLError,
+		"SELECT 1 FROM jobs WHERE :x": ReasonSQLError, // unbound parameter
+	} {
+		wantBlocked(t, g.Check(ctx, sqlText, sql.Named("since", 0)), reason)
 	}
 }

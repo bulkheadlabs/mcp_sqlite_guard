@@ -1,4 +1,4 @@
--- Test fixture modelled on webhook-relay's relay.db.
+-- Synthetic fixture for the guard tests (NOT the real webhook-relay schema; see relay.sql).
 -- `jobs` and `dead_letters` are meant to be allowlisted; `api_keys` is a hidden
 -- table that must never be visible through the MCP surface.
 -- All PII below is fake.

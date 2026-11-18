@@ -1,29 +1,29 @@
 ## 0. Prerequisites
-- [ ] 0.1 Confirm real `webhook-relay` and `llm-gateway` table/column names (see design Open Questions) and update fixtures accordingly
+- [x] 0.1 Confirm real `webhook-relay` and `llm-gateway` table/column names (see design Context) and add real-schema fixtures (`internal/fixture/relay.sql`, `gateway.sql`); the synthetic guard-test fixture stays
 
 ## 1. Configuration
-- [ ] 1.1 Write failing tests for `health` section parsing: `time_format`, unique names, missing `sql`
-- [ ] 1.2 Add `health` structs to `internal/config` and validation; validate every check through the guard at startup
+- [x] 1.1 Write failing tests for `health` section parsing: `time_format` (incl. default `unix_ms`), unique names, name format, missing `sql`, empty `checks`
+- [x] 1.2 Add `health` structs to `internal/config` and validation; validate every check through the guard at startup (`Guard.Check`, errors name the check)
 
-## 2. Health Tool (`internal/health`)
-- [ ] 2.1 Write failing integration tests on the fixture DB: default window, clamped window, partial failure, not registered when unconfigured
-- [ ] 2.2 Implement `:since` binding (unix / iso8601) and per-check execution with row cap + timeout
-- [ ] 2.3 Register `get_pipeline_health` behind the shared redaction + audit + rate-limit middleware
-- [ ] 2.4 Write preset configs `examples/webhook-relay.yaml` and `examples/llm-gateway.yaml` (≤5 checks each)
+## 2. Health Tool (`internal/server/health.go`)
+- [x] 2.1 Write failing integration tests: default window, clamped window, time formats, partial failure, truncation, startup refusal, not registered when unconfigured, presets against the real-schema fixtures
+- [x] 2.2 Implement `:since` binding (`unix_ms` / `unix` / `iso8601`) and per-check execution with row cap + timeout
+- [x] 2.3 Register `get_pipeline_health` behind the shared redaction stage + audit + rate-limit middleware; description lists the checks
+- [x] 2.4 Write preset configs `examples/webhook-relay.yaml` and `examples/llm-gateway.yaml` (5 checks each), embedded by the `examples` package; `tools/mkdemo` builds demos from them
 
 ## 3. Client Integration (Milestone 3)
-- [ ] 3.1 Connect the release binary to Claude Desktop via `claude_desktop_config.json` (stdio); verify tools appear
-- [ ] 3.2 Connect to Cursor via `.cursor/mcp.json`; verify tools appear
-- [ ] 3.3 Run the demo prompt "Summarize the top failure reasons in my dead-letter queue over the last hour" and confirm results are redacted and audited
-- [ ] 3.4 Exercise HTTP mode from a remote client with bearer token
-- [ ] 3.5 Capture screenshots / transcript for the README
+- [ ] 3.1 Connect the release binary to Claude Desktop via `claude_desktop_config.json` (stdio); verify tools appear (needs the user's Claude Desktop)
+- [ ] 3.2 Connect to Cursor via `.cursor/mcp.json`; verify tools appear (needs the user's Cursor)
+- [ ] 3.3 Run the demo prompt "Summarize the top failure reasons in my dead-letter queue over the last hour" and confirm results are redacted and audited (needs a client)
+- [x] 3.4 Exercise HTTP mode with a bearer token: MCP Inspector CLI over Streamable HTTP calls `get_pipeline_health`; no token and a wrong token get 401
+- [ ] 3.5 Capture screenshots / transcript for the README (README has a tool-level transcript from a real benchmark database; client screenshots pending 3.1-3.3)
 
 ## 4. Documentation & Release
-- [ ] 4.1 `README.md`: pitch, architecture diagram, install, config reference, `mcp.json` snippets (stdio + HTTP), security model and its limits, `-verify-audit`, demo
-- [ ] 4.2 `SECURITY.md`: threat model summary and how to report issues
-- [ ] 4.3 Local release build (`make release`): `CGO_ENABLED=0` builds for linux/darwin/windows × amd64/arm64 with SHA-256 checksums in `dist/`
-- [ ] 4.4 Tag `v0.1.0`
+- [x] 4.1 `README.md`: pitch, architecture diagram, install, config reference, `mcp.json` snippets (stdio + HTTP), security model and its limits, `-verify-audit`, demo
+- [x] 4.2 `SECURITY.md`: threat model summary and how to report issues
+- [x] 4.3 Local release build (`make release` → `tools/release`): `CGO_ENABLED=0` builds for linux/darwin/windows × amd64/arm64 with `SHA256SUMS` in `dist/release`
+- [ ] 4.4 Tag `v0.1.0` (after merge)
 
 ## 5. Verification
-- [ ] 5.1 `go test -race ./...` green; full end-to-end run against a copy of a real `relay.db`
-- [ ] 5.2 `openspec validate --strict --no-interactive` passes; archive all three changes after merge
+- [x] 5.1 `go test -race ./...` green; full end-to-end run (built binary, Inspector CLI) against a copy of webhook-relay's `bench/out/bench.db`: presets return the expected counts, audit chain verifies, the copy's checksum is unchanged
+- [ ] 5.2 `openspec validate --strict --no-interactive` passes; archive after merge

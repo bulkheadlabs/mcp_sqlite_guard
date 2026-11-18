@@ -17,7 +17,12 @@ vet:
 lint: vet
 	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
 
-.PHONY: demo
+.PHONY: demo release
 
 demo:
 	go run ./tools/mkdemo
+
+# CGO-free binaries for linux/darwin/windows x amd64/arm64 in dist/release,
+# with SHA256SUMS. Builds run locally; there is no hosted CI.
+release:
+	go run ./tools/release -version $(VERSION)

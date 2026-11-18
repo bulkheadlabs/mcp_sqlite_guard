@@ -184,8 +184,8 @@ type op struct {
 	p1, p2, p3 int64
 }
 
-func explain(ctx context.Context, conn *sql.Conn, query string) ([]op, error) {
-	rows, err := conn.QueryContext(ctx, "EXPLAIN "+query)
+func explain(ctx context.Context, conn *sql.Conn, query string, args ...any) ([]op, error) {
+	rows, err := conn.QueryContext(ctx, "EXPLAIN "+query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -207,8 +207,8 @@ func explain(ctx context.Context, conn *sql.Conn, query string) ([]op, error) {
 // b-tree it opens must belong to an allowlisted table in the main database,
 // it may open no virtual tables, and it may not read the storage of a masked
 // column through a table or index cursor.
-func (g *Guard) checkPlan(ctx context.Context, conn *sql.Conn, query string, snap *snapshot) error {
-	ops, err := explain(ctx, conn, query)
+func (g *Guard) checkPlan(ctx context.Context, conn *sql.Conn, query string, snap *snapshot, args []any) error {
+	ops, err := explain(ctx, conn, query, args...)
 	if err != nil {
 		return err
 	}

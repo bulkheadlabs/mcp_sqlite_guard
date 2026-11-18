@@ -172,3 +172,74 @@ func TestMaskedColumnsByTable(t *testing.T) {
 		t.Error("jobs.status should not be masked")
 	}
 }
+
+const baseConfig = `
+database:
+  target_db_path: "./relay.db"
+  allowed_tables: ["jobs"]
+`
+
+func TestHealthSection(t *testing.T) {
+	cfg, err := Load(writeConfig(t, baseConfig+`
+health:
+  time_format: unix
+  checks:
+    - name: failures
+      description: Failed jobs by status
+      sql: "SELECT status, count(*) AS n FROM jobs WHERE created_at >= :since GROUP BY status"
+    - name: backlog
+      sql: "SELECT count(*) AS pending FROM jobs WHERE status = 'pending'"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.Health
+	if h == nil || h.TimeFormat != TimeUnix || len(h.Checks) != 2 || h.Checks[0].Name != "failures" || h.Checks[0].Description == "" {
+		t.Fatalf("health = %+v", h)
+	}
+}
+
+func TestHealthDefaultsAndAbsence(t *testing.T) {
+	cfg, err := Load(writeConfig(t, baseConfig))
+	if err != nil || cfg.Health != nil {
+		t.Fatalf("no health section: cfg.Health = %+v, err = %v", cfg.Health, err)
+	}
+	cfg, err = Load(writeConfig(t, baseConfig+`
+health:
+  checks:
+    - {name: n, sql: "SELECT 1"}
+`))
+	if err != nil || cfg.Health.TimeFormat != TimeUnixMS {
+		t.Fatalf("default time_format: %+v %v", cfg.Health, err)
+	}
+}
+
+func TestHealthValidation(t *testing.T) {
+	for name, tt := range map[string]struct{ health, want string }{
+		"duplicate name": {`
+  checks:
+    - {name: failures, sql: "SELECT 1"}
+    - {name: Failures, sql: "SELECT 2"}`, `duplicate check name "Failures"`},
+		"missing sql":     {"\n  checks:\n    - {name: failures}", `check "failures": sql is required`},
+		"missing name":    {"\n  checks:\n    - {sql: \"SELECT 1\"}", "check 1: name is required"},
+		"bad name":        {"\n  checks:\n    - {name: \"two words\", sql: \"SELECT 1\"}", `check "two words": name must`},
+		"bad time format": {"\n  time_format: rfc822\n  checks:\n    - {name: a, sql: \"SELECT 1\"}", "health.time_format"},
+		"no checks":       {"\n  time_format: unix", "health.checks must list at least one check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, baseConfig+"health:"+tt.health+"\n"))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestShippedConfigsParse keeps config.example.yaml and the presets valid.
+func TestShippedConfigsParse(t *testing.T) {
+	for _, p := range []string{"../../config.example.yaml", "../../examples/webhook-relay.yaml", "../../examples/llm-gateway.yaml"} {
+		if _, err := Load(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
