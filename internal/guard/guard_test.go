@@ -386,6 +386,16 @@ func TestSQLErrorsDoNotLeakHiddenNames(t *testing.T) {
 	if b.Reason != ReasonSQLError || !strings.Contains(b.Error(), "no such column: nope") {
 		t.Fatalf("got %v", b)
 	}
+	// Whole names only: a hidden table "log" must not swallow "SQL logic error".
+	snap = &snapshot{hidden: []string{"log"}}
+	if b = mapSQLError(errors.New("SQL logic error: no such column: x (1)"), snap); b.Hint == "the query failed" {
+		t.Fatalf("over-hidden: %v", b)
+	}
+	for _, msg := range []string{"bad thing in log", "near \"log\": syntax error", "log.id is ambiguous"} {
+		if b = mapSQLError(errors.New(msg), snap); b.Hint != "the query failed" {
+			t.Fatalf("%q not hidden: %v", msg, b)
+		}
+	}
 }
 
 // TestOpcodeNames pins the EXPLAIN opcode names the plan layer relies on, so
@@ -416,5 +426,97 @@ func TestOpcodeNames(t *testing.T) {
 				t.Errorf("EXPLAIN %s: no %s opcode", q, w)
 			}
 		}
+	}
+}
+
+// newCustomGuard creates a database from ddl and returns a guard over it
+// plus a read-write handle for changing the schema afterwards.
+func newCustomGuard(t *testing.T, ddl string, allowed []string, masked ...string) (*Guard, *sql.DB) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "c.db")
+	rw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rw.Close() })
+	if _, err := rw.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	return New(openRO(t, path), Policy{
+		AllowedTables: allowed,
+		Masked:        config.Database{MaskedColumns: masked}.MaskedSet(),
+		MaxRows:       10, Timeout: 2 * time.Second,
+	}), rw
+}
+
+// TestViewsAreNeverReadable: a view over an allowlisted table escapes the
+// masking shadow, so reading any view is refused, including views created
+// after the guard started (the cached snapshot follows schema_version).
+func TestViewsAreNeverReadable(t *testing.T) {
+	g, rw := newCustomGuard(t, `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, secret TEXT);
+		CREATE INDEX t_secret ON t (secret);
+		INSERT INTO t VALUES (1, 'x', 'b'), (2, 'y', 'a');
+		CREATE VIEW by_secret AS SELECT id FROM t ORDER BY secret;`, []string{"t"}, "t.secret")
+	ctx := context.Background()
+	for _, q := range []string{"SELECT * FROM by_secret", `SELECT id FROM "BY_SECRET"`} {
+		_, err := g.Query(ctx, q, 0)
+		b := wantBlocked(t, err, ReasonTableNotAllowed)
+		if strings.Contains(strings.ToLower(b.Error()), "by_secret") {
+			t.Fatalf("error names the view: %v", b)
+		}
+	}
+	if _, err := g.Query(ctx, "SELECT id FROM t", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rw.Exec(`CREATE VIEW plain AS SELECT id, a FROM t`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := g.Query(ctx, "SELECT * FROM plain", 0)
+	wantBlocked(t, err, ReasonTableNotAllowed)
+}
+
+// TestTriggerDoesNotHideAllowedTable: SQL errors naming an allowlisted table
+// that has a trigger keep their hint.
+func TestTriggerDoesNotHideAllowedTable(t *testing.T) {
+	g, _ := newCustomGuard(t, `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);
+		CREATE TABLE log (id INTEGER PRIMARY KEY, msg TEXT);
+		CREATE TRIGGER t_audit AFTER INSERT ON t BEGIN INSERT INTO log (msg) VALUES ('x'); END;`, []string{"t"})
+	_, err := g.Query(context.Background(), "SELECT t.nope FROM t", 0)
+	b := wantBlocked(t, err, ReasonSQLError)
+	if !strings.Contains(b.Hint, "no such column: t.nope") {
+		t.Fatalf("hint = %q, want the SQLite message", b.Hint)
+	}
+}
+
+func TestCanceledIsNotTimeout(t *testing.T) {
+	g := newFixtureGuard(t, func(p *Policy) { p.Timeout = 10 * time.Second })
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := g.Query(ctx, "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c", 0)
+	wantBlocked(t, err, ReasonCanceled)
+}
+
+func TestSnapshotCachedUntilSchemaChanges(t *testing.T) {
+	g, rw := newCustomGuard(t, `CREATE TABLE t (id INTEGER PRIMARY KEY, secret TEXT)`, []string{"t"}, "t.secret")
+	ctx := context.Background()
+	if _, err := g.Query(ctx, "SELECT * FROM t", 0); err != nil {
+		t.Fatal(err)
+	}
+	first := g.cached
+	if _, err := g.Query(ctx, "SELECT id FROM t", 0); err != nil {
+		t.Fatal(err)
+	}
+	if g.cached != first {
+		t.Fatal("snapshot rebuilt although the schema did not change")
+	}
+	if _, err := rw.Exec(`ALTER TABLE t ADD COLUMN extra TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := g.Query(ctx, "SELECT * FROM t", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.cached == first || strings.Join(res.Columns, ",") != "id,secret,extra" {
+		t.Fatalf("snapshot not refreshed: columns = %v", res.Columns)
 	}
 }

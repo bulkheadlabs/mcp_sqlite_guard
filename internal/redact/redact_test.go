@@ -58,6 +58,49 @@ func TestString(t *testing.T) {
 	}
 }
 
+// withLuhnDigit appends the check digit that makes prefix Luhn-valid.
+func withLuhnDigit(prefix string) string {
+	for d := '0'; d <= '9'; d++ {
+		if s := prefix + string(d); luhn(s) {
+			return s
+		}
+	}
+	panic("unreachable")
+}
+
+func TestCardFalsePositives(t *testing.T) {
+	msTS := withLuhnDigit("176342000000") // 13-digit millisecond timestamp, Luhn-valid
+	for _, in := range []string{msTS, `{"ts":` + msTS + `}`, withLuhnDigit("100000000000000")} {
+		if got, changed := String(in); changed {
+			t.Errorf("String(%q) = %q, want unchanged", in, got)
+		}
+	}
+	if !isCard("4111111111111111") || isCard(msTS) || isCard("4111111111111112") {
+		t.Fatal("isCard")
+	}
+}
+
+func TestRowsIntegerCards(t *testing.T) {
+	cols := []string{"id", "card_number", "ts"}
+	ms := withLuhnDigit("176342000000")
+	var tsVal int64
+	for _, c := range ms {
+		tsVal = tsVal*10 + int64(c-'0')
+	}
+	rows := [][]any{{int64(7), int64(4111111111111111), tsVal}}
+	fields := Rows(cols, rows, true)
+	if rows[0][1] != Card || rows[0][0] != int64(7) || rows[0][2] != tsVal {
+		t.Fatalf("rows = %v", rows)
+	}
+	if !slices.Equal(fields, []string{"card_number"}) {
+		t.Fatalf("fields = %v", fields)
+	}
+	rows = [][]any{{int64(7), int64(4111111111111111), tsVal}}
+	if Rows(cols, rows, false); rows[0][1] != int64(4111111111111111) {
+		t.Fatalf("scrubbing disabled but changed: %v", rows)
+	}
+}
+
 func TestLuhn(t *testing.T) {
 	for s, want := range map[string]bool{
 		"4111111111111111": true, "4111111111111112": false,
@@ -100,22 +143,29 @@ func TestRowsNoPII(t *testing.T) {
 	}
 }
 
-// BenchmarkRows: 100 rows x 10 string columns must stay well under 5 ms.
-func BenchmarkRows(b *testing.B) {
+// benchData is 100 rows x 10 string columns with PII in every cell.
+func benchData() ([]string, [][]any) {
 	cols := make([]string, 10)
 	for i := range cols {
 		cols[i] = fmt.Sprintf("c%d", i)
 	}
 	cell := `{"customer":"jane@example.com","phone":"+1 415 555 0100","note":"order 1234567812345678 shipped","ts":"2026-11-18T10:00:00Z"}`
+	rows := make([][]any, 100)
+	for i := range rows {
+		rows[i] = make([]any, 10)
+		for j := range rows[i] {
+			rows[i][j] = cell
+		}
+	}
+	return cols, rows
+}
+
+// BenchmarkRows: 100 rows x 10 string columns must stay under 5 ms
+// (enforced by TestRowsBudget).
+func BenchmarkRows(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()
-		rows := make([][]any, 100)
-		for i := range rows {
-			rows[i] = make([]any, 10)
-			for j := range rows[i] {
-				rows[i][j] = cell
-			}
-		}
+		cols, rows := benchData()
 		b.StartTimer()
 		Rows(cols, rows, true)
 	}

@@ -38,9 +38,15 @@ var forbiddenWords = map[string]bool{
 // error when the input is not exactly one SELECT/WITH statement free of
 // forbidden keywords and schema-qualified names.
 func Lex(sql string) (string, error) {
+	stmt, _, err := lex(sql)
+	return stmt, err
+}
+
+// lex is Lex that also returns the statement's tokens.
+func lex(sql string) (string, []token, error) {
 	toks, err := tokenize(sql)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	end := len(sql)
 	for i, t := range toks {
@@ -48,16 +54,16 @@ func Lex(sql string) (string, error) {
 			continue
 		}
 		if i != len(toks)-1 {
-			return "", blocked(ReasonMultipleStatements, "send exactly one SELECT statement")
+			return "", nil, blocked(ReasonMultipleStatements, "send exactly one SELECT statement")
 		}
 		end = t.start
 		toks = toks[:i]
 	}
 	if len(toks) == 0 {
-		return "", blocked(ReasonNotSelect, "the query is empty")
+		return "", nil, blocked(ReasonNotSelect, "the query is empty")
 	}
 	if first := toks[0]; first.kind != tokWord || !(strings.EqualFold(first.text, "SELECT") || strings.EqualFold(first.text, "WITH")) {
-		return "", blocked(ReasonNotSelect, "only SELECT or WITH ... SELECT queries are allowed")
+		return "", nil, blocked(ReasonNotSelect, "only SELECT or WITH ... SELECT queries are allowed")
 	}
 	for i, t := range toks {
 		next := tokenKind(-1)
@@ -66,13 +72,17 @@ func Lex(sql string) (string, error) {
 		}
 		upper := strings.ToUpper(t.text)
 		if t.kind == tokWord && forbiddenWords[upper] && !(upper == "REPLACE" && next == tokLParen) {
-			return "", blocked(ReasonForbiddenKeyword, "%s is not allowed; the server is read-only", upper)
+			return "", nil, blocked(ReasonForbiddenKeyword, "%s is not allowed; the server is read-only", upper)
+		}
+		// SQLite also accepts a quoted identifier as a function name.
+		if t.kind == tokQuoted && upper == "LOAD_EXTENSION" {
+			return "", nil, blocked(ReasonForbiddenKeyword, "LOAD_EXTENSION is not allowed; the server is read-only")
 		}
 		if (t.kind == tokWord || t.kind == tokQuoted) && next == tokDot && (upper == "MAIN" || upper == "TEMP") {
-			return "", blocked(ReasonForbiddenKeyword, "schema-qualified names (main., temp.) are not allowed; use the bare table name")
+			return "", nil, blocked(ReasonForbiddenKeyword, "schema-qualified names (main., temp.) are not allowed; use the bare table name")
 		}
 	}
-	return strings.TrimRightFunc(sql[:end], unicode.IsSpace), nil
+	return strings.TrimRightFunc(sql[:end], unicode.IsSpace), toks, nil
 }
 
 // tokenize splits sql into tokens, dropping whitespace and comments. It
@@ -174,7 +184,8 @@ func scanQuoted(sql string, i int, q byte) (int, error) {
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // isWordStart reports whether a bare word starts at sql[i]. Digits never
-// start a word, so "1e5" and "0x1F" lex as numbers.
+// start a word; a number such as "1e5" lexes as a digit token followed by
+// the word "e5", which is harmless because no forbidden word looks like that.
 func isWordStart(sql string, i int) bool {
 	r, _ := utf8.DecodeRuneInString(sql[i:])
 	return r == '_' || unicode.IsLetter(r)

@@ -33,3 +33,14 @@
 - [x] 6.1 `go test -race ./...` green; ≥80% coverage on `guard` and `redact` (90% and 94%)
 - [x] 6.2 Adversarial pass with the MCP Inspector CLI against the built binary: each bypass from the corpus blocked, masked values only `[MASKED]`, every call in the audit ledger, `-verify-audit` OK
 - [x] 6.3 Confirm the target DB file's mtime and checksum are unchanged after a full test session
+
+## 7. Review Fixes
+- [x] 7.1 Scrub PII from refusal hints (SQLite errors can quote cells, e.g. `bad JSON path`)
+- [x] 7.2 Refuse any query naming a view (views escape the masking shadows)
+- [x] 7.3 Block quoted `load_extension` (`"load_extension"(...)`, `[load_extension](...)`)
+- [x] 7.4 Cards need a brand first digit (2-6); scrub card numbers in INTEGER cells
+- [x] 7.5 Ledger: refuse a non-ledger file before switching it to WAL
+- [x] 7.6 Hidden names matched as whole identifiers; triggers on allowlisted tables no longer hide the table name
+- [x] 7.7 Report caller cancellation as `canceled`, not `timeout` or `sql_error`
+- [x] 7.8 Cache the schema snapshot by `PRAGMA schema_version`
+- [x] 7.9 Enforce the 5 ms redaction budget in a test

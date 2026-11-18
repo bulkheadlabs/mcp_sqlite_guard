@@ -220,4 +220,14 @@ func TestOpenRefusesNonLedger(t *testing.T) {
 		l.Close()
 		t.Fatal("Open accepted a database that is not an audit ledger")
 	}
+	// The refused database is left as it was: still in rollback-journal mode.
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var mode string
+	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "delete" {
+		t.Fatalf("journal_mode = %q (%v), want delete", mode, err)
+	}
 }

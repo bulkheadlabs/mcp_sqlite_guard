@@ -25,13 +25,15 @@ type snapshot struct {
 	byRoot  map[int64]*object
 	hidden  []string            // names of objects that must not be revealed
 	shadows map[string][]string // masked table name -> column names, in order
+	views   map[string]bool     // lower-cased view names
 	layout  []error             // unsupported layouts of masked tables
 }
 
 // loadSnapshot reads sqlite_schema and the column layout of every table
-// that has masked columns.
+// that has masked columns. A snapshot is immutable once built and may be
+// shared between queries (see Guard.snapshot).
 func (g *Guard) loadSnapshot(ctx context.Context, conn *sql.Conn) (*snapshot, error) {
-	snap := &snapshot{byRoot: map[int64]*object{}, shadows: map[string][]string{}}
+	snap := &snapshot{byRoot: map[int64]*object{}, shadows: map[string][]string{}, views: map[string]bool{}}
 	rows, err := conn.QueryContext(ctx, `SELECT type, name, tbl_name, rootpage, coalesce(sql, '') FROM sqlite_schema`)
 	if err != nil {
 		return nil, err
@@ -48,12 +50,20 @@ func (g *Guard) loadSnapshot(ctx context.Context, conn *sql.Conn) (*snapshot, er
 			rows.Close()
 			return nil, err
 		}
-		allowed := g.allowed[strings.ToLower(table)] && (typ == "table" || typ == "index")
-		if !allowed {
+		switch tableAllowed := g.allowed[strings.ToLower(table)]; {
+		case typ == "view":
+			snap.hidden = append(snap.hidden, name)
+			snap.views[strings.ToLower(name)] = true
+		case !tableAllowed:
+			// A hidden table and everything on it: indexes, triggers.
 			snap.hidden = append(snap.hidden, name)
 			if table != name {
 				snap.hidden = append(snap.hidden, table)
 			}
+		case typ == "trigger":
+			// A trigger on an allowlisted table: hide its own name only,
+			// never the allowlisted table's.
+			snap.hidden = append(snap.hidden, name)
 		}
 		if root <= 0 || (typ != "table" && typ != "index") {
 			continue
@@ -277,10 +287,33 @@ func mapSQLError(err error, snap *snapshot) *Blocked {
 	}
 	if snap != nil {
 		for _, h := range snap.hidden {
-			if strings.Contains(lower, strings.ToLower(h)) {
+			if containsName(lower, strings.ToLower(h)) {
 				return blocked(ReasonSQLError, "the query failed")
 			}
 		}
 	}
 	return &Blocked{Reason: ReasonSQLError, Hint: msg}
+}
+
+// containsName reports whether name occurs in msg as a whole identifier,
+// not as part of a longer word ("log" is not in "logic").
+func containsName(msg, name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(msg[i:], name)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(name)
+		if (start == 0 || !isIdentByte(msg[start-1])) && (end == len(msg) || !isIdentByte(msg[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
 }

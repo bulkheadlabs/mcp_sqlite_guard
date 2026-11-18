@@ -5,6 +5,7 @@ package redact
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -36,16 +37,27 @@ func String(s string) (string, bool) {
 	return s, s != orig
 }
 
-// Rows scrubs every string cell of rows in place and returns the sorted,
-// de-duplicated names of the columns in which at least one value was masked
-// (equal to MaskedValue) or scrubbed. With scrub false only masked values
-// are reported and nothing is changed. The result is never nil.
+// Rows scrubs every string cell of rows in place, replaces integer cells
+// that are card numbers with Card, and returns the sorted, de-duplicated
+// names of the columns in which at least one value was masked (equal to
+// MaskedValue) or scrubbed. With scrub false only masked values are reported
+// and nothing is changed. The result is never nil.
 func Rows(columns []string, rows [][]any, scrub bool) []string {
 	hit := make([]bool, len(columns))
 	for _, row := range rows {
 		for i, v := range row {
+			if i >= len(columns) {
+				continue
+			}
+			if n, ok := v.(int64); ok {
+				if scrub && n > 0 && isCard(strconv.FormatInt(n, 10)) {
+					row[i] = Card
+					hit[i] = true
+				}
+				continue
+			}
 			s, ok := v.(string)
-			if !ok || i >= len(columns) {
+			if !ok {
 				continue
 			}
 			if s == MaskedValue {
@@ -182,7 +194,7 @@ func numbers(s string) string {
 func scrubNumbers(s string, digits int) string {
 	if digits >= 13 {
 		s = cardPattern.ReplaceAllStringFunc(s, func(m string) string {
-			if luhn(digitsOnly(m)) {
+			if isCard(digitsOnly(m)) {
 				return Card
 			}
 			return m
@@ -191,10 +203,19 @@ func scrubNumbers(s string, digits int) string {
 	if strings.IndexByte(s, '+') >= 0 {
 		s = intlPhonePattern.ReplaceAllLiteralString(s, Phone)
 	}
-	if digits >= 10 {
+	if digits >= 10 && strings.ContainsAny(s, "-. ()") {
 		s = usPhonePattern.ReplaceAllLiteralString(s, Phone)
 	}
 	return s
+}
+
+// isCard reports whether digits look like a payment card number: 13-19
+// digits, a first digit in the card-brand range 2-6 (Mastercard 2/5, Amex
+// and Diners 3, Visa 4, Discover and UnionPay 6), and a valid Luhn check.
+// The first-digit rule keeps millisecond Unix timestamps (which start with
+// 1) and most ids from being taken for cards.
+func isCard(digits string) bool {
+	return len(digits) >= 13 && len(digits) <= 19 && digits[0] >= '2' && digits[0] <= '6' && luhn(digits)
 }
 
 func containsAny(s string, needles []string) bool {

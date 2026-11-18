@@ -19,6 +19,7 @@ const (
 	ReasonTableNotAllowed       = "table_not_allowed"
 	ReasonMaskedColumnReference = "masked_column_reference"
 	ReasonTimeout               = "timeout"
+	ReasonCanceled              = "canceled"
 	ReasonSQLError              = "sql_error"
 )
 

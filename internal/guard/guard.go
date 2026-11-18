@@ -2,12 +2,14 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
@@ -33,6 +35,10 @@ type Guard struct {
 	masked  config.MaskedSet
 	maxRows int
 	timeout time.Duration
+
+	mu         sync.Mutex
+	cached     *snapshot // immutable; reused while schema_version is unchanged
+	cachedVers int64
 }
 
 // New returns a guard for db enforcing p.
@@ -59,18 +65,43 @@ func (g *Guard) Verify(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close()
-	snap, err := g.loadSnapshot(ctx, conn)
+	snap, err := g.snapshot(ctx, conn)
 	if err != nil {
 		return err
 	}
 	return errors.Join(snap.layout...)
 }
 
+// snapshot returns the schema snapshot for conn's current transaction,
+// rebuilding it only when PRAGMA schema_version has changed. Inside a read
+// transaction the version and the schema it describes are consistent.
+func (g *Guard) snapshot(ctx context.Context, conn *sql.Conn) (*snapshot, error) {
+	var vers int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&vers); err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	if g.cached != nil && g.cachedVers == vers {
+		snap := g.cached
+		g.mu.Unlock()
+		return snap, nil
+	}
+	g.mu.Unlock()
+	snap, err := g.loadSnapshot(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	g.cached, g.cachedVers = snap, vers
+	g.mu.Unlock()
+	return snap, nil
+}
+
 // Query runs sql under the policy and returns at most limit rows (limit is
 // clamped to 1..MaxRows; <= 0 means MaxRows). Every refusal or failure is a
 // *Blocked error.
 func (g *Guard) Query(ctx context.Context, query string, limit int) (*Result, error) {
-	stmt, err := Lex(query)
+	stmt, toks, err := lex(query)
 	if err != nil {
 		return nil, err
 	}
@@ -79,11 +110,14 @@ func (g *Guard) Query(ctx context.Context, query string, limit int) (*Result, er
 		n = limit
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	qctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	res, err := g.run(ctx, stmt, n)
+	res, err := g.run(qctx, stmt, toks, n)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		switch {
+		case ctx.Err() != nil: // the caller gave up, not our timeout
+			return nil, blocked(ReasonCanceled, "the request was cancelled before the query finished")
+		case errors.Is(qctx.Err(), context.DeadlineExceeded):
 			return nil, blocked(ReasonTimeout, "the query ran longer than %d ms; narrow it down", g.timeout.Milliseconds())
 		}
 		return nil, err
@@ -93,7 +127,7 @@ func (g *Guard) Query(ctx context.Context, query string, limit int) (*Result, er
 
 // run checks and executes stmt inside one read transaction, so the schema
 // snapshot, the plan check and the execution all see the same database.
-func (g *Guard) run(ctx context.Context, stmt string, n int) (*Result, error) {
+func (g *Guard) run(ctx context.Context, stmt string, toks []token, n int) (*Result, error) {
 	conn, err := g.db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -104,12 +138,20 @@ func (g *Guard) run(ctx context.Context, stmt string, n int) (*Result, error) {
 	}
 	defer conn.ExecContext(context.Background(), "ROLLBACK") //nolint:errcheck // read-only: nothing to lose
 
-	snap, err := g.loadSnapshot(ctx, conn)
+	snap, err := g.snapshot(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
 	if len(snap.layout) > 0 {
 		return nil, blocked(ReasonSQLError, "the server's masking policy does not support this table layout")
+	}
+	// Views are never readable: the masking shadows cannot reach into a
+	// view's definition, and the plan of a view over allowlisted tables
+	// looks like a plan over those tables.
+	for _, t := range toks {
+		if (t.kind == tokWord || t.kind == tokQuoted) && snap.views[strings.ToLower(t.text)] {
+			return nil, blocked(ReasonTableNotAllowed, "the query reads a table that does not exist or is not allowlisted; call list_tables")
+		}
 	}
 	wrapped := wrap(stmt, n+1, snap.shadows, g.masked)
 	if err := g.checkPlan(ctx, conn, wrapped, snap); err != nil {

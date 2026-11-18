@@ -35,7 +35,7 @@ func (h *handlers) queryReadonly(ctx context.Context, _ *mcp.CallToolRequest, in
 		var b *guard.Blocked
 		if errors.As(err, &b) {
 			info.setBlocked(b.Reason)
-			return nil, dataOutput{}, b
+			return nil, dataOutput{}, h.scrubBlocked(b)
 		}
 		h.logger.Error("query failed", "err", err)
 		info.setBlocked(reasonError)
@@ -44,6 +44,20 @@ func (h *handlers) queryReadonly(ctx context.Context, _ *mcp.CallToolRequest, in
 	out := h.dataResult(res.Columns, res.Rows, res.Truncated)
 	info.setRows(out.RowsReturned)
 	return nil, out, nil
+}
+
+// scrubBlocked runs the PII scrubber over a refusal's hint: SQLite error
+// messages can quote cell values (e.g. "bad JSON path: '<cell>'"), so they
+// are row data too.
+func (h *handlers) scrubBlocked(b *guard.Blocked) *guard.Blocked {
+	if !h.scrub {
+		return b
+	}
+	hint, changed := redact.String(b.Hint)
+	if !changed {
+		return b
+	}
+	return &guard.Blocked{Reason: b.Reason, Hint: hint}
 }
 
 // dataResult is the redaction stage shared by every tool that returns row

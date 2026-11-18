@@ -58,11 +58,13 @@ func Open(ctx context.Context, path string) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = WAL`); err != nil {
+	// Check before changing anything: journal_mode=WAL is persistent, and a
+	// misconfigured path must not alter some other application's database.
+	if err := checkOnlyLedger(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("audit db %s: %w", path, err)
 	}
-	if err := checkOnlyLedger(ctx, db); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = WAL`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("audit db %s: %w", path, err)
 	}

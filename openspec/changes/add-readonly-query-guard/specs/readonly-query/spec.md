@@ -35,7 +35,7 @@ The guard MUST reject any input that is not exactly one statement beginning with
 - **THEN** the call is blocked with reason `forbidden_keyword`
 
 ### Requirement: Table Allowlist Enforcement
-The guard MUST block any query whose execution plan opens a table, index, or virtual table that does not belong to an allowlisted table, regardless of aliases, subqueries, CTEs, or views. A query naming a table that does not exist MUST get the same reason, so clients cannot probe for hidden tables, and no error MUST reveal the name of a hidden table, index, or view.
+The guard MUST block any query whose execution plan opens a table, index, or virtual table that does not belong to an allowlisted table, regardless of aliases, subqueries, or CTEs, and MUST block any query that names a view, whatever tables the view reads. A query naming a table that does not exist MUST get the same reason, so clients cannot probe for hidden tables, and no error MUST reveal the name of a hidden table, index, or view.
 
 #### Scenario: Direct hidden table
 - **WHEN** `sql` is `SELECT * FROM api_keys`
@@ -48,6 +48,10 @@ The guard MUST block any query whose execution plan opens a table, index, or vir
 #### Scenario: View over a hidden table
 - **WHEN** `sql` reads a view whose definition reads `api_keys`
 - **THEN** the call is blocked with reason `table_not_allowed`
+
+#### Scenario: View over an allowlisted table
+- **WHEN** the target database has `CREATE VIEW by_secret AS SELECT id FROM jobs ORDER BY ingest_secret` and `sql` is `SELECT * FROM by_secret`
+- **THEN** the call is blocked with reason `table_not_allowed`, because a view escapes column masking
 
 #### Scenario: Schema table probing
 - **WHEN** `sql` is `SELECT name FROM sqlite_schema`
@@ -82,6 +86,10 @@ The server SHALL cancel any query running longer than `query_timeout_ms` and ret
 #### Scenario: Expensive cross join
 - **WHEN** a query runs longer than the configured timeout
 - **THEN** it is interrupted, the tool returns reason `timeout`, and the server remains responsive
+
+#### Scenario: Client gives up first
+- **WHEN** the client's request is cancelled, or its own deadline passes, before the query finishes
+- **THEN** the query is interrupted and the call is recorded with reason `canceled`, not `timeout`
 
 ### Requirement: Masked Column Protection
 The guard MUST prevent masked column values from leaving the process or influencing results. The server SHALL replace every masked column with the literal `"[MASKED]"` before the client's query reads the table, so outputs, aliases, filters, joins, ordering, expressions and aggregates all see only the placeholder, and SHALL block with reason `masked_column_reference` any query whose execution plan still reads or compares a masked column's stored value through the table or an index.

@@ -51,7 +51,7 @@ const numberChars = "0123456789 +().-"
 
 var (
 	// 13-19 digits, optionally separated by single spaces or dashes; a match
-	// is only replaced when the digits pass the Luhn check.
+	// is only replaced when isCard accepts its digits (brand range + Luhn).
 	cardPattern = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 
 	// International: + then 8-15 digits with optional separators.

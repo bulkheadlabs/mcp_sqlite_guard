@@ -96,7 +96,7 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 			"Results are capped at the server's max_rows (truncated is true when more rows exist) and time-limited. " +
 			"Masked columns read as \"[MASKED]\" everywhere, including in WHERE and expressions. " +
 			"Refusals return a reason code: not_select, multiple_statements, forbidden_keyword, table_not_allowed, " +
-			"masked_column_reference, timeout, sql_error, rate_limited.",
+			"masked_column_reference, timeout, canceled, sql_error, rate_limited, audit_failed.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
 	}, h.queryReadonly)
 

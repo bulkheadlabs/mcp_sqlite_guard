@@ -206,3 +206,16 @@ func TestNewRequiresAuditor(t *testing.T) {
 		t.Fatal("New accepted a nil Auditor")
 	}
 }
+
+// TestErrorHintsAreScrubbed: SQLite can quote a cell in an error message.
+func TestErrorHintsAreScrubbed(t *testing.T) {
+	cs := connect(t, testConfig(t, 0))
+	res, _ := callQuery(t, cs, map[string]any{"sql": "SELECT json_extract('{}', payload) FROM jobs WHERE id = 1"})
+	text := errorText(res)
+	if !res.IsError || !strings.HasPrefix(text, "sql_error:") {
+		t.Fatalf("isError=%v text=%q", res.IsError, text)
+	}
+	if strings.Contains(text, "jane@example.com") || !strings.Contains(text, "[EMAIL]") {
+		t.Fatalf("error hint not scrubbed: %q", text)
+	}
+}
