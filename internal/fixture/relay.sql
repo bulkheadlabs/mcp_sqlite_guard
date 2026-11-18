@@ -20,9 +20,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_jobs_route_idem ON jobs(route, idempotency_key);
 CREATE INDEX IF NOT EXISTS ix_jobs_due ON jobs(status, next_run_at);
 
--- h(n): n hours ago, in ms.
-CREATE TEMP VIEW now_ms AS SELECT unixepoch() * 1000 AS t;
-
+-- Offsets are in hours before now_ms.t.
+WITH now_ms(t) AS (SELECT unixepoch() * 1000)
 INSERT INTO jobs (route, idempotency_key, payload, status, attempts, last_status_code, last_error, next_run_at, locked_at, created_at, updated_at)
 SELECT route, idem, CAST(payload AS BLOB), status, attempts, code, err,
        t - next_h * 3600000, NULL, t - created_h * 3600000, t - updated_h * 3600000
@@ -40,5 +39,3 @@ FROM now_ms, (
   UNION ALL SELECT 'github', 'gh_9003', '{"repo":"velocebackend/mcp-sqlite-guard"}', 'pending', 0, NULL, NULL, 0, 0, 0
   UNION ALL SELECT 'shopify', 'order_77', '{"order":77,"token":"Bearer sk-live-abc123def456"}', 'processing', 1, NULL, NULL, 0, 0, 0
 );
-
-DROP VIEW now_ms;

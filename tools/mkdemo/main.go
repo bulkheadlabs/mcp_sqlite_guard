@@ -111,9 +111,14 @@ func run(dir string, force bool) error {
 	return nil
 }
 
-// setPath replaces the value of the first "<key>:" line, keeping its
-// indentation and any trailing comment.
+// setPath replaces the quoted value of every "<key>:" line, keeping its
+// indentation and any trailing comment. The path is inserted literally (a
+// "$" in it is not a regexp group reference).
 func setPath(cfg []byte, key, path string) []byte {
-	re := regexp.MustCompile(`(?m)^(\s*` + key + `:\s*)"[^"]*"`)
-	return re.ReplaceAll(cfg, []byte(`${1}"`+filepath.ToSlash(path)+`"`))
+	re := regexp.MustCompile(`(?m)^([ \t]*` + regexp.QuoteMeta(key) + `:[ \t]*)"[^"]*"`)
+	value := `"` + filepath.ToSlash(path) + `"`
+	return re.ReplaceAllFunc(cfg, func(m []byte) []byte {
+		prefix := re.FindSubmatch(m)[1]
+		return append(append([]byte{}, prefix...), value...)
+	})
 }

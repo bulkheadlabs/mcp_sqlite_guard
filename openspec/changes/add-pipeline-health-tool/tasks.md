@@ -27,3 +27,14 @@
 ## 5. Verification
 - [x] 5.1 `go test -race ./...` green; full end-to-end run (built binary, Inspector CLI) against a copy of webhook-relay's `bench/out/bench.db`: presets return the expected counts, audit chain verifies, the copy's checksum is unchanged
 - [ ] 5.2 `openspec validate --strict --no-interactive` passes; archive after merge
+
+## 6. Review Fixes
+- [x] 6.1 `throughput_per_hour` newest hour first, so the row cap drops the oldest hours
+- [x] 6.2 Release tool replaces only its own artifacts in `-out` (no `RemoveAll`)
+- [x] 6.3 `time_format: datetime` for SQLite `datetime()` text; docs explain that text formats must match the column
+- [x] 6.4 Failed checks: listed in the audit `raw_sql`, `all_checks_failed` when none succeeded, logged with a scrubbed detail
+- [x] 6.5 `Guard.QueryAll`: one read snapshot for all checks on WAL databases, one transaction per check otherwise
+- [x] 6.6 Rate limit: a health call costs one token per check (`limiter.AllowN`)
+- [x] 6.7 mkdemo inserts paths literally (`$` safe), with tests
+- [x] 6.8 Fixture test asserts the exact schema objects; the relay fixture uses a CTE instead of a temp view
+- [x] 6.9 Server tests share one `buildServer` helper

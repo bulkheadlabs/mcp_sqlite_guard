@@ -1,23 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/velocebackend/mcp_sqlite_guard/examples"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/fixture"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
 )
 
@@ -169,12 +168,13 @@ func healthConfig(t *testing.T, timeFormat string, checks ...config.HealthCheck)
 func TestHealthTimeFormats(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	for format, want := range map[string]any{
-		config.TimeUnixMS:  float64(now.Add(-24 * time.Hour).UnixMilli()),
-		config.TimeUnix:    float64(now.Add(-24 * time.Hour).Unix()),
-		config.TimeISO8601: "2026-11-17T12:00:00Z",
+		config.TimeUnixMS:   float64(now.Add(-24 * time.Hour).UnixMilli()),
+		config.TimeUnix:     float64(now.Add(-24 * time.Hour).Unix()),
+		config.TimeISO8601:  "2026-11-17T12:00:00Z",
+		config.TimeDatetime: "2026-11-17 12:00:00",
 	} {
 		cfg := healthConfig(t, format, config.HealthCheck{Name: "since", SQL: "SELECT :since AS since"})
-		cs := connectNow(t, cfg, func() time.Time { return now })
+		cs, _ := connectWith(t, cfg, nil, func(o *Options) { o.Now = func() time.Time { return now } })
 		out := callHealth(t, cs, nil)
 		if got := checkRows(t, out, "since")[0]["since"]; got != want {
 			t.Fatalf("%s: :since = %v (%T), want %v", format, got, got, want)
@@ -220,7 +220,7 @@ func TestHealthChecksValidatedAtStartup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := healthConfig(t, config.TimeUnix, config.HealthCheck{Name: "bad_check", SQL: tt.sql})
-			_, err := newServer(t, cfg)
+			_, _, err := buildServer(t, cfg, nil)
 			if err == nil {
 				t.Fatal("server started with an invalid health check")
 			}
@@ -250,49 +250,71 @@ func TestHealthToolListsChecks(t *testing.T) {
 	}
 }
 
-// newServer builds a server for cfg without connecting a client.
-func newServer(t *testing.T, cfg *config.Config) (*mcp.Server, error) {
-	t.Helper()
-	ctx := context.Background()
-	db, err := sqlitedb.OpenReadOnly(ctx, cfg.Database.TargetDBPath, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	l, err := audit.Open(ctx, filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	return New(ctx, Options{Config: cfg, DB: db, Audit: l, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test"})
+// syncBuf is a goroutine-safe log sink.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-// connectNow is connect with a fixed clock.
-func connectNow(t *testing.T, cfg *config.Config, now func() time.Time) *mcp.ClientSession {
-	t.Helper()
-	ctx := context.Background()
-	db, err := sqlitedb.OpenReadOnly(ctx, cfg.Database.TargetDBPath, time.Second)
-	if err != nil {
-		t.Fatal(err)
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestHealthFailuresAreAuditedAndLogged(t *testing.T) {
+	cfg := healthConfig(t, config.TimeUnix,
+		config.HealthCheck{Name: "ok", SQL: "SELECT count(*) AS n FROM jobs"},
+		config.HealthCheck{Name: "leaky", SQL: "SELECT json_extract('{}', payload) AS x FROM jobs WHERE id = 1"},
+	)
+	var logs syncBuf
+	withLogs := func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) }
+	cs, ledger := connectWith(t, cfg, nil, withLogs)
+	out := callHealth(t, cs, nil)
+	if e, _ := out.Checks["leaky"].(map[string]any); e["error"] != "sql_error" {
+		t.Fatalf("leaky = %v", out.Checks["leaky"])
 	}
-	t.Cleanup(func() { db.Close() })
-	l, err := audit.Open(ctx, filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
+	rows := readAudit(t, ledger)
+	if len(rows) != 1 || rows[0].blocked != "" || rows[0].rows != 1 ||
+		!strings.HasSuffix(rows[0].sql, "; failed: leaky (sql_error)") {
+		t.Fatalf("audit = %+v", rows)
 	}
-	t.Cleanup(func() { l.Close() })
-	srv, err := New(ctx, Options{Config: cfg, DB: db, Audit: l, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test", Now: now})
-	if err != nil {
-		t.Fatal(err)
+	log := logs.String()
+	if !strings.Contains(log, "health check failed") || !strings.Contains(log, "check=leaky") ||
+		!strings.Contains(log, "bad JSON path") || strings.Contains(log, "jane@example.com") {
+		t.Fatalf("log = %s", log)
 	}
-	st, ct := mcp.NewInMemoryTransports()
-	if _, err := srv.Connect(ctx, st, nil); err != nil {
-		t.Fatal(err)
+
+	// Every check failing is audited as blocked.
+	cfg = healthConfig(t, config.TimeUnix, config.HealthCheck{Name: "leaky", SQL: "SELECT json_extract('{}', payload) AS x FROM jobs"})
+	cs, ledger = connectWith(t, cfg, nil)
+	callHealth(t, cs, nil)
+	if rows := readAudit(t, ledger); len(rows) != 1 || rows[0].blocked != "all_checks_failed" {
+		t.Fatalf("audit = %+v", rows)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil).Connect(ctx, ct, nil)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// TestHealthCostsOneTokenPerCheck: a health call runs every check, so it
+// takes that many rate-limit tokens.
+func TestHealthCostsOneTokenPerCheck(t *testing.T) {
+	cfg := presetConfig(t, examples.WebhookRelay, fixture.CreateRelay) // 5 checks
+	limit := 7
+	cfg.Server.RateLimitPerMinute = &limit
+	cs := connect(t, cfg)
+	callHealth(t, cs, nil) // 5 tokens, 2 left
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: HealthToolName})
+	if err != nil || !res.IsError || !strings.HasPrefix(errorText(res), "rate_limited") {
+		t.Fatalf("second health call: err=%v res=%v", err, errorText(res))
 	}
-	t.Cleanup(func() { cs.Close() })
-	return cs
+	for i := range 2 { // the 2 tokens left still serve single queries
+		if res, _ := callQuery(t, cs, map[string]any{"sql": "SELECT 1"}); res.IsError {
+			t.Fatalf("query %d: %s", i+1, errorText(res))
+		}
+	}
 }

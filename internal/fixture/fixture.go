@@ -50,7 +50,6 @@ func create(path, schema string) error {
 		return fmt.Errorf("open fixture db: %w", err)
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1) // the relay fixture uses a TEMP view, which is per connection
 	if _, err := db.Exec(schema); err != nil {
 		return fmt.Errorf("seed fixture db %s: %w", path, err)
 	}

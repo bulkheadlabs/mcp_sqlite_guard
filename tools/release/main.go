@@ -1,5 +1,6 @@
 // Command release builds CGO-free mcp-sqlite-guard binaries for
-// linux/darwin/windows x amd64/arm64 into -out (default "dist/release") and
+// linux/darwin/windows x amd64/arm64 into -out (default "dist/release"),
+// replacing earlier release artifacts there but nothing else, and
 // writes their SHA-256 checksums to SHA256SUMS. It is a Go program rather
 // than a shell loop so it runs the same on Windows and Unix.
 //
@@ -25,7 +26,7 @@ var targets = []struct{ goos, goarch string }{
 }
 
 func main() {
-	out := flag.String("out", filepath.Join("dist", "release"), "output directory (emptied first)")
+	out := flag.String("out", filepath.Join("dist", "release"), "output directory; earlier mcp-sqlite-guard_* builds and SHA256SUMS in it are replaced")
 	version := flag.String("version", "dev", "version stamped into the binaries (main.version)")
 	flag.Parse()
 	if err := run(*out, *version); err != nil {
@@ -35,10 +36,10 @@ func main() {
 }
 
 func run(out, version string) error {
-	if err := os.RemoveAll(out); err != nil {
+	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
+	if err := cleanOld(out); err != nil {
 		return err
 	}
 	var sums strings.Builder
@@ -64,6 +65,24 @@ func run(out, version string) error {
 		fmt.Println("built", path)
 	}
 	return os.WriteFile(filepath.Join(out, "SHA256SUMS"), []byte(sums.String()), 0o644)
+}
+
+// cleanOld removes earlier release artifacts from out, and nothing else, so
+// a mistyped -out (".", a source folder) never deletes unrelated files.
+func cleanOld(out string) error {
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.Type().IsRegular() && (name == "SHA256SUMS" || strings.HasPrefix(name, "mcp-sqlite-guard_")) {
+			if err := os.Remove(filepath.Join(out, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func sha256File(path string) (string, error) {

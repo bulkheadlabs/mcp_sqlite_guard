@@ -34,30 +34,37 @@ func newLimiter(perMinute int, now func() time.Time) *limiter {
 }
 
 // Allow consumes one token if available.
-func (l *limiter) Allow() bool {
+func (l *limiter) Allow() bool { return l.AllowN(1) }
+
+// AllowN consumes n tokens if all are available, and none otherwise. n is
+// capped at the bucket's capacity, so an expensive call is slow to repeat
+// but never impossible.
+func (l *limiter) AllowN(n int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	cost := min(float64(max(n, 1)), l.capacity)
 	now := l.now()
 	l.tokens = min(l.capacity, l.tokens+now.Sub(l.last).Seconds()*l.perSec)
 	l.last = now
-	if l.tokens < 1 {
+	if l.tokens < cost {
 		return false
 	}
-	l.tokens--
+	l.tokens -= cost
 	return true
 }
 
 // rateLimitMiddleware puts tools/call and resources/read (both hit the target
-// database) on one shared budget. Over the limit, a tool call gets a tool
-// error, so stdio and HTTP clients see the same thing; a resource read has no
+// database) on one shared budget; cost says how many tokens a request takes
+// (one per query it runs). Over the limit, a tool call gets a tool error, so
+// stdio and HTTP clients see the same thing; a resource read has no
 // error-result shape, so it gets a protocol error. Listing methods are free.
-func rateLimitMiddleware(l *limiter) mcp.Middleware {
+func rateLimitMiddleware(l *limiter, cost func(mcp.Request) int) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method != "tools/call" && method != "resources/read" {
 				return next(ctx, method, req)
 			}
-			if l.Allow() {
+			if l.AllowN(cost(req)) {
 				return next(ctx, method, req)
 			}
 			msg := fmt.Sprintf("%s: more than %d tool calls and resource reads per minute; retry later", reasonRateLimited, int(l.capacity))

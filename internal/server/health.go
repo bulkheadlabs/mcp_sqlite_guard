@@ -42,6 +42,8 @@ func sinceArg(format string, t time.Time) any {
 	switch format {
 	case config.TimeUnix:
 		v = t.Unix()
+	case config.TimeDatetime:
+		v = t.UTC().Format(time.DateTime)
 	case config.TimeISO8601:
 		v = t.UTC().Format(time.RFC3339)
 	default: // config.TimeUnixMS
@@ -93,36 +95,66 @@ func (h *handlers) pipelineHealth(ctx context.Context, _ *mcp.CallToolRequest, i
 		TruncatedChecks:   []string{},
 		PIIRedactedFields: []string{},
 	}
-	names := make([]string, 0, len(h.health.Checks))
+	names := make([]string, len(h.health.Checks))
+	queries := make([]string, len(h.health.Checks))
+	for i, c := range h.health.Checks {
+		names[i], queries[i] = c.Name, c.SQL
+	}
+	// One read snapshot for all checks (on a WAL database), so their
+	// numbers agree with each other.
+	items := h.guard.QueryAll(ctx, queries, arg)
+
 	total := 0
-	for _, c := range h.health.Checks {
-		names = append(names, c.Name)
-		res, err := h.guard.Query(ctx, c.SQL, 0, arg)
-		if err != nil {
-			reason := "internal_error"
-			var b *guard.Blocked
-			if errors.As(err, &b) {
-				reason = b.Reason
-			} else {
-				h.logger.Error("health check failed", "check", c.Name, "err", err)
-			}
-			out.Checks[c.Name] = map[string]string{"error": reason}
+	var failed []string
+	for i, item := range items {
+		name := names[i]
+		if item.Err != nil {
+			reason := h.logCheckFailure(name, item.Err)
+			out.Checks[name] = map[string]string{"error": reason}
+			failed = append(failed, fmt.Sprintf("%s (%s)", name, reason))
 			continue
 		}
+		res := item.Result
 		data := h.dataResult(res.Columns, res.Rows, res.Truncated)
-		out.Checks[c.Name] = data.Rows
+		out.Checks[name] = data.Rows
 		total += data.RowsReturned
 		if data.Truncated {
-			out.TruncatedChecks = append(out.TruncatedChecks, c.Name)
+			out.TruncatedChecks = append(out.TruncatedChecks, name)
 		}
 		for _, f := range data.PIIRedactedFields {
-			out.PIIRedactedFields = append(out.PIIRedactedFields, c.Name+"."+f)
+			out.PIIRedactedFields = append(out.PIIRedactedFields, name+"."+f)
 		}
 	}
 	sort.Strings(out.PIIRedactedFields)
 
+	// The audit row names the checks and every failure; if no check
+	// succeeded the call is recorded as blocked.
 	info := callInfoFrom(ctx)
 	info.setRows(total)
-	info.setSQL(fmt.Sprintf("window_hours=%d checks: %s", window, strings.Join(names, ", ")))
+	auditSQL := fmt.Sprintf("window_hours=%d checks: %s", window, strings.Join(names, ", "))
+	if len(failed) > 0 {
+		auditSQL += "; failed: " + strings.Join(failed, ", ")
+	}
+	info.setSQL(auditSQL)
+	if len(failed) == len(names) {
+		info.setBlocked(reasonAllChecksFailed)
+	}
 	return nil, out, nil
+}
+
+// reasonAllChecksFailed is the audit reason of a health call where no check
+// returned rows.
+const reasonAllChecksFailed = "all_checks_failed"
+
+// logCheckFailure logs why a health check failed, for the operator, and
+// returns the reason code shown to the client. The SQLite message is scrubbed
+// like a client-facing hint, since it can quote cell values.
+func (h *handlers) logCheckFailure(name string, err error) string {
+	var b *guard.Blocked
+	if !errors.As(err, &b) {
+		h.logger.Error("health check failed", "check", name, "err", err)
+		return "internal_error"
+	}
+	h.logger.Warn("health check failed", "check", name, "reason", b.Reason, "detail", h.scrubBlocked(b).Hint)
+	return b.Reason
 }

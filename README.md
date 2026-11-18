@@ -25,7 +25,7 @@ audit ledger. It ships with presets for the `webhook-relay` and `llm-gateway` da
 | resource `sqlite://schema` | `CREATE TABLE` DDL and row counts of the allowlisted tables only |
 | tool `list_tables` | allowlisted tables with columns, types, primary keys and which columns are masked |
 | tool `query_readonly` | one `SELECT` / `WITH … SELECT`; returns `columns`, `rows`, `rows_returned`, `truncated`, `pii_redacted_fields` |
-| tool `get_pipeline_health` | runs the operator's `health.checks` for the last `window_hours` (default 24, max 168); only when configured |
+| tool `get_pipeline_health` | runs the operator's `health.checks` for the last `window_hours` (default 24, max 168) on one consistent snapshot (WAL databases); only when configured |
 
 ## Install
 
@@ -49,14 +49,14 @@ refuses to start when the policy does not match the database.
 | `server.http_addr` | `127.0.0.1:8082` | listen address in HTTP mode; the endpoint is `/mcp` |
 | `server.bearer_token_env` | `MCP_AUTH_TOKEN` | environment variable holding the bearer token; HTTP mode will not start without it |
 | `server.audit_db_path` | `./mcp_audit.db` | the audit ledger; must not be the target database |
-| `server.rate_limit_per_minute` | `60` | tool calls + resource reads per minute, shared; `0` disables |
+| `server.rate_limit_per_minute` | `60` | queries per minute, shared by tool calls and resource reads (a `get_pipeline_health` call costs one per check); `0` disables |
 | `database.target_db_path` | required | the SQLite file, opened `mode=ro` + `query_only` |
 | `database.max_rows` | `100` | row cap per query (1..1000) |
 | `database.query_timeout_ms` | `2000` | per-query timeout (100..60000) |
 | `database.allowed_tables` | required | the only tables the model can see or read |
 | `database.masked_columns` | `[]` | `table.column` values that always read as `"[MASKED]"` |
 | `database.pii_redaction` | `true` | replace emails, phones, cards and secrets with `[EMAIL]`, `[PHONE]`, `[CARD]`, `[SECRET]` |
-| `health.time_format` | `unix_ms` | how `:since` is bound: `unix_ms`, `unix` or `iso8601` |
+| `health.time_format` | `unix_ms` | how `:since` is bound; must match how the column stores time: `unix_ms`, `unix` (seconds), `datetime` (SQLite's `datetime()` text, `2026-11-17 12:00:00`) or `iso8601` (`2026-11-17T12:00:00Z`) |
 | `health.checks` | none | `{name, description, sql}` list for `get_pipeline_health`; `sql` may use `:since` |
 
 Run one server per database: each gets its own config and its own entry in the client.

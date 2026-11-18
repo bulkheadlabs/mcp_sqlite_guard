@@ -82,7 +82,7 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 	})
 
 	if limit := opts.Config.Server.RateLimit(); limit > 0 {
-		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now)))
+		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now), h.requestCost))
 	}
 	// Added last, so it wraps the rate limiter and audits refused calls too.
 	srv.AddReceivingMiddleware(auditMiddleware(opts.Audit, opts.Logger, time.Now))
@@ -120,6 +120,16 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 	}
 
 	return srv, nil
+}
+
+// requestCost is the rate-limit cost of a request: the number of queries it
+// runs against the target database. A health call runs every check.
+func (h *handlers) requestCost(req mcp.Request) int {
+	if ctr, ok := req.(*mcp.CallToolRequest); ok && h.health != nil &&
+		ctr.Params != nil && ctr.Params.Name == HealthToolName {
+		return len(h.health.Checks)
+	}
+	return 1
 }
 
 type handlers struct {

@@ -61,7 +61,7 @@ health:
         WHERE status = 'pending'
 
     - name: throughput_per_hour
-      description: Jobs received per hour in the window, with how many completed and dead-lettered.
+      description: Jobs received per hour in the window, newest hour first, with how many completed and dead-lettered.
       sql: |
         SELECT strftime('%Y-%m-%dT%H:00Z', created_at / 1000, 'unixepoch') AS hour,
                COUNT(*) AS received,
@@ -70,4 +70,4 @@ health:
         FROM jobs
         WHERE created_at >= :since
         GROUP BY hour
-        ORDER BY hour
+        ORDER BY hour DESC

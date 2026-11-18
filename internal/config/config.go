@@ -44,11 +44,14 @@ type Config struct {
 	Health   *Health  `yaml:"health"` // nil: no get_pipeline_health tool
 }
 
-// Time formats for the :since parameter of health checks.
+// Time formats for the :since parameter of health checks. Text formats must
+// match how the column stores time exactly, because SQLite compares text
+// byte by byte: "2026-11-17 13:00" sorts before "2026-11-17T12:00".
 const (
-	TimeUnixMS  = "unix_ms" // Unix milliseconds (webhook-relay, llm-gateway)
-	TimeUnix    = "unix"    // Unix seconds
-	TimeISO8601 = "iso8601" // RFC 3339, UTC
+	TimeUnixMS   = "unix_ms"  // Unix milliseconds (webhook-relay, llm-gateway)
+	TimeUnix     = "unix"     // Unix seconds
+	TimeDatetime = "datetime" // SQLite's datetime() text, UTC: 2006-01-02 15:04:05
+	TimeISO8601  = "iso8601"  // RFC 3339, UTC: 2006-01-02T15:04:05Z
 )
 
 // Health configures the get_pipeline_health tool.
@@ -201,9 +204,9 @@ var checkName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 func (h *Health) validate() []error {
 	var errs []error
 	switch h.TimeFormat {
-	case TimeUnixMS, TimeUnix, TimeISO8601:
+	case TimeUnixMS, TimeUnix, TimeDatetime, TimeISO8601:
 	default:
-		errs = append(errs, fmt.Errorf("health.time_format must be %q, %q or %q, got %q", TimeUnixMS, TimeUnix, TimeISO8601, h.TimeFormat))
+		errs = append(errs, fmt.Errorf("health.time_format must be %q, %q, %q or %q, got %q", TimeUnixMS, TimeUnix, TimeDatetime, TimeISO8601, h.TimeFormat))
 	}
 	if len(h.Checks) == 0 {
 		errs = append(errs, errors.New("health.checks must list at least one check"))

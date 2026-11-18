@@ -20,11 +20,15 @@ When `health.checks` is configured, the server SHALL expose an MCP tool `get_pip
 - **THEN** its first `max_rows` rows are returned and its name is in `truncated_checks`
 
 ### Requirement: Configurable Health Checks
-The configuration SHALL support a `health` section with `time_format` (`unix_ms`, the default; `unix`; or `iso8601`) and `checks`, a non-empty list of `{ name, description, sql }` where `sql` may reference the named parameter `:since`. Check names MUST be unique and consist of lower-case letters, digits and `_`.
+The configuration SHALL support a `health` section with `time_format` (`unix_ms`, the default; `unix` seconds; `datetime`, SQLite's `YYYY-MM-DD HH:MM:SS` UTC text; or `iso8601`, RFC 3339 UTC) and `checks`, a non-empty list of `{ name, description, sql }` where `sql` may reference the named parameter `:since`. Check names MUST be unique and consist of lower-case letters, digits and `_`.
 
 #### Scenario: Duplicate check name
 - **WHEN** two checks share the name `failures`
 - **THEN** the server refuses to start and names the duplicate
+
+#### Scenario: SQLite datetime text
+- **WHEN** `time_format` is `datetime` and a column holds `datetime('now')` values
+- **THEN** `:since` is bound as `YYYY-MM-DD HH:MM:SS` in UTC, so text comparison orders rows on the window's first day correctly
 
 #### Scenario: Millisecond timestamps
 - **WHEN** `time_format` is omitted and a check filters `created_at >= :since` on a column holding Unix milliseconds
@@ -39,10 +43,18 @@ Every health check SQL MUST pass the same guard as `query_readonly` at startup (
 
 #### Scenario: Health call audited
 - **WHEN** a client calls `get_pipeline_health`
-- **THEN** one audit row is written with `tool_name = 'get_pipeline_health'`, the window and check names as `raw_sql`, the total `rows_returned`, and `duration_ms`
+- **THEN** one audit row is written with `tool_name = 'get_pipeline_health'`, the window, check names and any failed checks with their reasons as `raw_sql`, the total `rows_returned`, and `duration_ms`
+
+#### Scenario: Every check fails
+- **WHEN** no check of a `get_pipeline_health` call returns rows
+- **THEN** the audit row has `blocked_reason = 'all_checks_failed'`
+
+#### Scenario: Health call and the rate limit
+- **WHEN** `rate_limit_per_minute` is 7 and a call runs 5 checks
+- **THEN** the call takes 5 of the 7 tokens, and a second health call within the minute is refused with `rate_limited`
 
 ### Requirement: Partial Results on Check Failure
-If an individual check fails or times out, the tool SHALL still return the results of the other checks and report the failed check as `{ "error": "<reason code>" }`.
+If an individual check fails or times out, the tool SHALL still return the results of the other checks, report the failed check as `{ "error": "<reason code>" }`, and log the check name, reason and (PII-scrubbed) detail for the operator. On a WAL database all checks of one call SHALL read the same database snapshot; on a rollback-journal database each check SHALL use its own read transaction so writers are never blocked for longer than one check.
 
 #### Scenario: One slow check
 - **WHEN** the `throughput` check exceeds `query_timeout_ms` and the others succeed

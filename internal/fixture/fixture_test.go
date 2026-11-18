@@ -3,8 +3,15 @@ package fixture
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+var wantObjects = map[string]string{
+	"synthetic": "index:jobs_status_idx,table:api_keys,table:dead_letters,table:jobs,view:key_owners",
+	"relay":     "index:ix_jobs_due,index:ux_jobs_route_idem,table:jobs",
+	"gateway":   "index:idx_request_logs_key_ts,index:idx_request_logs_ts,table:request_logs,table:schema_migrations",
+}
 
 func TestFixturesSeed(t *testing.T) {
 	for name, create := range map[string]func(string) error{"synthetic": Create, "relay": CreateRelay, "gateway": CreateGateway} {
@@ -21,9 +28,23 @@ func TestFixturesSeed(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			var views int
-			if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type = 'view' AND name = 'now_ms'`).Scan(&views); err != nil || views != 0 {
-				t.Fatalf("helper view left behind: %d %v", views, err)
+			// Exactly the schema objects the real application creates (plus the
+			// synthetic fixture's hidden table and view): no helpers left behind.
+			rows, err := db.Query(`SELECT type || ':' || name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY 1`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var got []string
+			for rows.Next() {
+				var s string
+				if err := rows.Scan(&s); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, s)
+			}
+			if strings.Join(got, ",") != wantObjects[name] {
+				t.Fatalf("schema objects = %v, want %s", got, wantObjects[name])
 			}
 		})
 	}

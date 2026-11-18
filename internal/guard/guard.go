@@ -115,15 +115,104 @@ func (g *Guard) Query(ctx context.Context, query string, limit int, args ...any)
 	defer cancel()
 	res, err := g.run(qctx, stmt, toks, n, args)
 	if err != nil {
-		switch {
-		case ctx.Err() != nil: // the caller gave up, not our timeout
-			return nil, blocked(ReasonCanceled, "the request was cancelled before the query finished")
-		case errors.Is(qctx.Err(), context.DeadlineExceeded):
-			return nil, blocked(ReasonTimeout, "the query ran longer than %d ms; narrow it down", g.timeout.Milliseconds())
-		}
-		return nil, err
+		return nil, g.classify(ctx, qctx, err)
 	}
 	return res, nil
+}
+
+// classify turns a failure under the per-query context qctx (derived from
+// the caller's ctx) into the client-facing error: the caller giving up is
+// "canceled", our own deadline is "timeout", anything else is unchanged.
+func (g *Guard) classify(ctx, qctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil: // the caller gave up, not our timeout
+		return blocked(ReasonCanceled, "the request was cancelled before the query finished")
+	case errors.Is(qctx.Err(), context.DeadlineExceeded):
+		return blocked(ReasonTimeout, "the query ran longer than %d ms; narrow it down", g.timeout.Milliseconds())
+	}
+	return err
+}
+
+// Item is one query's outcome in QueryAll: a Result or an error (a *Blocked
+// for policy refusals and query failures).
+type Item struct {
+	Result *Result
+	Err    error
+}
+
+// QueryAll runs queries one after another. Each query gets the full policy,
+// up to MaxRows rows and its own timeout; a failed query does not stop the
+// others. args are bound to every query.
+//
+// On a WAL database all queries share one read transaction, so they see the
+// same database state; readers never block the writer there. In rollback-
+// journal mode a read transaction blocks writers, so each query gets its own
+// and no lock is held longer than one query.
+func (g *Guard) QueryAll(ctx context.Context, queries []string, args ...any) []Item {
+	if !g.walMode(ctx) {
+		items := make([]Item, len(queries))
+		for i, q := range queries {
+			items[i].Result, items[i].Err = g.Query(ctx, q, 0, args...)
+		}
+		return items
+	}
+	return g.queryAllShared(ctx, queries, args)
+}
+
+// walMode reports whether the target database is in WAL journal mode.
+func (g *Guard) walMode(ctx context.Context) bool {
+	conn, err := g.db.Conn(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	var mode string
+	return conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) == nil && strings.EqualFold(mode, "wal")
+}
+
+func (g *Guard) queryAllShared(ctx context.Context, queries []string, args []any) []Item {
+	items := make([]Item, len(queries))
+	stmts := make([]string, len(queries))
+	toks := make([][]token, len(queries))
+	runnable := 0
+	for i, q := range queries {
+		var err error
+		if stmts[i], toks[i], err = lex(q); err != nil {
+			items[i].Err = err
+			continue
+		}
+		runnable++
+	}
+	if runnable == 0 {
+		return items
+	}
+	// Acquiring the connection and starting the transaction is bounded by
+	// one query timeout; each query then gets its own.
+	actx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	err := g.inReadTx(actx, func(conn *sql.Conn) error {
+		for i := range queries {
+			if items[i].Err != nil {
+				continue
+			}
+			qctx, cancel := context.WithTimeout(ctx, g.timeout)
+			res, err := g.execute(qctx, conn, stmts[i], toks[i], g.maxRows, args)
+			items[i] = Item{Result: res, Err: g.classify(ctx, qctx, err)}
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		err = g.classify(ctx, actx, err)
+		for i := range items {
+			if items[i].Err == nil && items[i].Result == nil {
+				items[i].Err = err
+			}
+		}
+	}
+	return items
 }
 
 // Check runs every check Query would run on query (lexical, views, plan)

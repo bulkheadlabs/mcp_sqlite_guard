@@ -434,7 +434,8 @@ func TestOpcodeNames(t *testing.T) {
 func newCustomGuard(t *testing.T, ddl string, allowed []string, masked ...string) (*Guard, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "c.db")
-	rw, err := sql.Open("sqlite", path)
+	// Like a real writer (webhook-relay uses 5 s), wait for readers' locks.
+	rw, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(2000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,5 +541,55 @@ func TestQueryArgsAndCheck(t *testing.T) {
 		"SELECT 1 FROM jobs WHERE :x": ReasonSQLError, // unbound parameter
 	} {
 		wantBlocked(t, g.Check(ctx, sqlText, sql.Named("since", 0)), reason)
+	}
+}
+
+func TestQueryAll(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		wal        bool
+		wantSecond int64 // count seen by the third query after a commit mid-call
+	}{
+		{"wal shares one snapshot", true, 2},
+		{"rollback journal uses one transaction per query", false, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ddl := `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t (a) VALUES ('x'), ('y');`
+			if tt.wal {
+				ddl = "PRAGMA journal_mode = WAL;" + ddl
+			}
+			g, rw := newCustomGuard(t, ddl, []string{"t"})
+			g.timeout = 300 * time.Millisecond
+			ctx := context.Background()
+			queries := []string{
+				"SELECT count(*) AS n FROM t",
+				"WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c", // times out
+				"SELECT count(*) AS n FROM t",
+				"SELECT * FROM api_keys",
+				"DELETE FROM t",
+			}
+			done := make(chan error, 1)
+			go func() {
+				time.Sleep(100 * time.Millisecond) // commit while the slow query runs
+				_, err := rw.Exec(`INSERT INTO t (a) VALUES ('z')`)
+				done <- err
+			}()
+			items := g.QueryAll(ctx, queries)
+			if err := <-done; err != nil {
+				t.Fatalf("writer blocked: %v", err)
+			}
+			if items[0].Err != nil || items[2].Err != nil {
+				t.Fatalf("errors: %v / %v", items[0].Err, items[2].Err)
+			}
+			if items[0].Result.Rows[0][0] != int64(2) || items[2].Result.Rows[0][0] != tt.wantSecond {
+				t.Fatalf("counts %v and %v, want 2 and %d", items[0].Result.Rows, items[2].Result.Rows, tt.wantSecond)
+			}
+			wantBlocked(t, items[1].Err, ReasonTimeout)
+			wantBlocked(t, items[3].Err, ReasonTableNotAllowed)
+			wantBlocked(t, items[4].Err, ReasonNotSelect)
+			if items := g.QueryAll(ctx, queries[:1]); items[0].Err != nil || items[0].Result.Rows[0][0] != int64(3) {
+				t.Fatalf("after commit: %v %v", items[0].Result, items[0].Err)
+			}
+		})
 	}
 }

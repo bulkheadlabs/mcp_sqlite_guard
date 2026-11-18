@@ -23,7 +23,8 @@ database:
 # examples/webhook-relay.yaml and examples/llm-gateway.yaml.
 #
 # health:
-#   time_format: "unix_ms"        # how :since is bound: "unix_ms", "unix" (seconds) or "iso8601"
+#   time_format: "unix_ms"        # how :since is bound; match the column: "unix_ms", "unix" (seconds),
+#                                 # "datetime" (SQLite datetime() text) or "iso8601" (2026-11-17T12:00:00Z)
 #   checks:
 #     - name: "jobs_by_status"     # lower-case letters, digits and _
 #       description: "Jobs received in the window, by status."
