@@ -1,5 +1,5 @@
 // Package server wires the MCP server: tools, resources, and the middleware
-// (rate limiting, HTTP bearer auth) that guards them.
+// (audit, rate limiting, HTTP bearer auth) that guards them.
 package server
 
 import (
@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
+	"github.com/velocebackend/mcp_sqlite_guard/internal/guard"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
 )
 
@@ -26,24 +27,45 @@ const Name = "mcp-sqlite-guard"
 type Options struct {
 	Config  *config.Config
 	DB      *sqlitedb.DB
+	Audit   Auditor // required: every tools/call is recorded here
 	Logger  *slog.Logger
 	Version string
 }
 
-// New builds an MCP server exposing the schema resource and list_tables tool.
-func New(opts Options) *mcp.Server {
+// New builds an MCP server exposing the schema resource and the list_tables
+// and query_readonly tools. It checks that the masking policy fits the
+// target database's table layouts.
+func New(ctx context.Context, opts Options) (*mcp.Server, error) {
+	if opts.Audit == nil {
+		return nil, errors.New("server: an Auditor is required")
+	}
+	db := opts.Config.Database
+	timeout := time.Duration(db.QueryTimeoutMS) * time.Millisecond
 	h := &handlers{
 		db:      opts.DB,
-		tables:  opts.Config.Database.AllowedTables,
-		masked:  opts.Config.Database.MaskedSet(),
-		timeout: time.Duration(opts.Config.Database.QueryTimeoutMS) * time.Millisecond,
+		tables:  db.AllowedTables,
+		masked:  db.MaskedSet(),
+		timeout: timeout,
+		scrub:   db.PIIRedactionEnabled(),
 		logger:  opts.Logger,
+		guard: guard.New(opts.DB, guard.Policy{
+			AllowedTables: db.AllowedTables,
+			Masked:        db.MaskedSet(),
+			MaxRows:       db.MaxRows,
+			Timeout:       timeout,
+		}),
+	}
+	if err := h.guard.Verify(ctx); err != nil {
+		return nil, fmt.Errorf("masking policy does not fit the target database: %w", err)
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: Name, Version: opts.Version}, &mcp.ServerOptions{
 		Instructions: "Read-only, policy-guarded access to a SQLite database. " +
-			"Read the sqlite://schema resource or call list_tables to see the allowlisted tables. " +
-			"Columns marked masked are never returned in clear text.",
+			"Read the sqlite://schema resource or call list_tables to see the allowlisted tables, " +
+			"then call query_readonly with one SELECT statement. " +
+			"Masked columns always read as \"[MASKED]\"; emails, phone numbers, card numbers and secrets " +
+			"in results are replaced with [EMAIL], [PHONE], [CARD] and [SECRET]. " +
+			"Every tool call is audited.",
 		Logger:       opts.Logger,
 		Capabilities: &mcp.ServerCapabilities{}, // no logging capability
 	})
@@ -51,6 +73,8 @@ func New(opts Options) *mcp.Server {
 	if limit := opts.Config.Server.RateLimit(); limit > 0 {
 		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now)))
 	}
+	// Added last, so it wraps the rate limiter and audits refused calls too.
+	srv.AddReceivingMiddleware(auditMiddleware(opts.Audit, opts.Logger, time.Now))
 
 	srv.AddResource(&mcp.Resource{
 		URI:         SchemaURI,
@@ -66,14 +90,26 @@ func New(opts Options) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.listTables)
 
-	return srv
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "query_readonly",
+		Description: "Run one read-only SQLite SELECT (or WITH ... SELECT) over the allowlisted tables and get the rows as JSON. " +
+			"Results are capped at the server's max_rows (truncated is true when more rows exist) and time-limited. " +
+			"Masked columns read as \"[MASKED]\" everywhere, including in WHERE and expressions. " +
+			"Refusals return a reason code: not_select, multiple_statements, forbidden_keyword, table_not_allowed, " +
+			"masked_column_reference, timeout, canceled, sql_error, rate_limited, audit_failed.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
+	}, h.queryReadonly)
+
+	return srv, nil
 }
 
 type handlers struct {
 	db      *sqlitedb.DB
+	guard   *guard.Guard
 	tables  []string
 	masked  config.MaskedSet
 	timeout time.Duration
+	scrub   bool // regex PII scrubbing on
 	logger  *slog.Logger
 }
 

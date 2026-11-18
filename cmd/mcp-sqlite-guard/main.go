@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/server"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
@@ -65,6 +66,7 @@ func run(ctx context.Context, args []string, env runEnv) error {
 	configPath := fs.String("config", "config.yaml", "path to config.yaml")
 	transport := fs.String("transport", "", `override server.transport ("stdio" or "http")`)
 	showVersion := fs.Bool("version", false, "print version and exit")
+	verifyAudit := fs.Bool("verify-audit", false, "verify the audit ledger's hash chain and exit (non-zero if broken)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -81,6 +83,13 @@ func run(ctx context.Context, args []string, env runEnv) error {
 		if err := cfg.SetTransport(*transport); err != nil {
 			return fmt.Errorf("-transport: %w", err)
 		}
+	}
+
+	if *verifyAudit {
+		return runVerifyAudit(ctx, cfg.Server.AuditDBPath, env)
+	}
+	if err := audit.CheckSeparate(cfg.Server.AuditDBPath, cfg.Database.TargetDBPath); err != nil {
+		return err
 	}
 
 	// Resolve the bearer token before touching the database or any port.
@@ -101,14 +110,49 @@ func run(ctx context.Context, args []string, env runEnv) error {
 		return fmt.Errorf("policy does not match target database: %w", err)
 	}
 
-	srv := server.New(server.Options{Config: cfg, DB: db, Logger: env.logger, Version: version})
+	ledger, err := audit.Open(ctx, cfg.Server.AuditDBPath)
+	if err != nil {
+		return err
+	}
+	defer closeLedger(ledger, env.logger)
+
+	srv, err := server.New(ctx, server.Options{Config: cfg, DB: db, Audit: ledger, Logger: env.logger, Version: version})
+	if err != nil {
+		return err
+	}
 	env.logger.Info("starting", "version", version, "transport", cfg.Server.Transport,
-		"target_db", cfg.Database.TargetDBPath, "allowed_tables", cfg.Database.AllowedTables)
+		"target_db", cfg.Database.TargetDBPath, "allowed_tables", cfg.Database.AllowedTables,
+		"audit_db", cfg.Server.AuditDBPath)
 
 	if cfg.Server.Transport == config.TransportStdio {
 		return runStdio(ctx, srv, env)
 	}
 	return runHTTP(ctx, srv, cfg.Server.HTTPAddr, token, env)
+}
+
+// runVerifyAudit walks the ledger's hash chain and reports on stdout.
+func runVerifyAudit(ctx context.Context, path string, env runEnv) error {
+	n, head, err := audit.Verify(ctx, path)
+	if err != nil {
+		var broken *audit.BrokenLinkError
+		if errors.As(err, &broken) {
+			fmt.Fprintf(env.stdout, "audit ledger %s: BROKEN at row %d after %d verified rows: %s\n", path, broken.ID, n, broken.Reason)
+		}
+		return err
+	}
+	fmt.Fprintf(env.stdout, "audit ledger %s: OK, %d rows verified, head %s\n", path, n, head)
+	return nil
+}
+
+// closeLedger logs the chain head, so it can be anchored elsewhere, and
+// closes the ledger.
+func closeLedger(l *audit.Ledger, logger *slog.Logger) {
+	if id, head, err := l.Head(context.Background()); err == nil {
+		logger.Info("audit ledger head", "row", id, "hash", head)
+	}
+	if err := l.Close(); err != nil {
+		logger.Warn("close audit ledger", "err", err)
+	}
 }
 
 func runStdio(ctx context.Context, srv *mcp.Server, env runEnv) error {

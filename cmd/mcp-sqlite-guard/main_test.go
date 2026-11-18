@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net"
@@ -27,10 +28,12 @@ func writeConfig(t *testing.T, transport string, tables ...string) string {
 		tables = []string{"jobs", "dead_letters"}
 	}
 	dbPath := filepath.ToSlash(testutil.NewFixtureDB(t))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
 	body := "server:\n  transport: " + transport + "\n  http_addr: \"127.0.0.1:0\"\n" +
+		"  audit_db_path: \"" + filepath.ToSlash(auditPathFor(path)) + "\"\n" +
 		"database:\n  target_db_path: \"" + dbPath + "\"\n  allowed_tables: [" + strings.Join(tables, ", ") + "]\n" +
 		"  masked_columns: [jobs.ingest_secret]\n"
-	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +125,10 @@ func TestHTTPEndToEnd(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("list_tables over HTTP: err=%v res=%+v", err, res)
 	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "query_readonly", Arguments: map[string]any{"sql": "SELECT id FROM jobs"}})
+	if err != nil || res.IsError {
+		t.Fatalf("query_readonly over HTTP: err=%v res=%+v", err, res)
+	}
 	cs.Close()
 
 	cancel()
@@ -132,6 +139,9 @@ func TestHTTPEndToEnd(t *testing.T) {
 		}
 	case <-time.After(shutdownTimeout + 2*time.Second):
 		t.Fatal("server did not shut down in time")
+	}
+	if out := verifyAudit(t, cfgPath, nil); !strings.Contains(out, "OK, 2 rows verified") {
+		t.Fatalf("verify-audit output = %q", out)
 	}
 }
 
@@ -197,11 +207,19 @@ func TestStdioEndToEnd(t *testing.T) {
 		t.Fatalf("connect over stdio: %v\nlogs:\n%s", err, logs.b.String())
 	}
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 1 {
+	if err != nil || len(tools.Tools) != 2 {
 		t.Fatalf("tools/list: %v %+v", err, tools)
 	}
 	if _, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "sqlite://schema"}); err != nil {
 		t.Fatalf("read schema over stdio: %v", err)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "query_readonly", Arguments: map[string]any{"sql": "SELECT count(*) AS n FROM jobs"}})
+	if err != nil || res.IsError {
+		t.Fatalf("query_readonly over stdio: err=%v res=%+v", err, res)
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "query_readonly", Arguments: map[string]any{"sql": "SELECT * FROM api_keys"}})
+	if err != nil || !res.IsError {
+		t.Fatalf("hidden table over stdio: err=%v res=%+v", err, res)
 	}
 	cs.Close()
 
@@ -215,5 +233,71 @@ func TestStdioEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(logs.b.String(), "starting") {
 		t.Errorf("startup log should go to the stderr logger, got:\n%s", logs.b.String())
+	}
+	if !strings.Contains(logs.b.String(), "audit ledger head") {
+		t.Errorf("shutdown should log the audit head hash, got:\n%s", logs.b.String())
+	}
+
+	// -verify-audit reports the two audited calls ...
+	out := verifyAudit(t, cfgPath, nil)
+	if !strings.Contains(out, "OK, 2 rows verified") {
+		t.Fatalf("verify-audit output = %q", out)
+	}
+	// ... and the first edited row once the ledger is tampered with.
+	db, err := sql.Open("sqlite", auditPathFor(cfgPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clientName string
+	if err := db.QueryRow(`SELECT client_name FROM audit_log WHERE id = 1`).Scan(&clientName); err != nil || clientName != "claude-desktop" {
+		t.Fatalf("audited client = %q, %v", clientName, err)
+	}
+	if _, err := db.Exec(`UPDATE audit_log SET raw_sql = 'SELECT 1' WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	var runErr error
+	out = verifyAudit(t, cfgPath, &runErr)
+	if runErr == nil || !strings.Contains(out, "BROKEN at row 2") {
+		t.Fatalf("tampered ledger: err=%v output=%q", runErr, out)
+	}
+}
+
+// auditPathFor is where writeConfig puts the audit ledger.
+func auditPathFor(cfgPath string) string { return filepath.Join(filepath.Dir(cfgPath), "audit.db") }
+
+// verifyAudit runs -verify-audit and returns its stdout. With errp nil a
+// failure is fatal; otherwise the error is stored there.
+func verifyAudit(t *testing.T, cfgPath string, errp *error) string {
+	t.Helper()
+	env, _ := testEnv(nil)
+	var stdout syncBuffer
+	env.stdout = nopWriteCloser{&stdout}
+	err := run(context.Background(), []string{"-config", cfgPath, "-verify-audit"}, env)
+	if errp != nil {
+		*errp = err
+	} else if err != nil {
+		t.Fatalf("-verify-audit: %v (output %q)", err, stdout.b.String())
+	}
+	return stdout.b.String()
+}
+
+func TestRefusesAuditPathEqualToTarget(t *testing.T) {
+	cfgPath := writeConfig(t, "stdio")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	target := body[strings.Index(body, "target_db_path: \"")+len("target_db_path: \""):]
+	target = target[:strings.Index(target, "\"")]
+	body = strings.Replace(body, filepath.ToSlash(auditPathFor(cfgPath)), target, 1)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := testEnv(nil)
+	err = run(context.Background(), []string{"-config", cfgPath}, env)
+	if err == nil || !strings.Contains(err.Error(), "audit_db_path") {
+		t.Fatalf("want refusal naming audit_db_path, got %v", err)
 	}
 }

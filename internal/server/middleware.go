@@ -60,9 +60,10 @@ func rateLimitMiddleware(l *limiter) mcp.Middleware {
 			if l.Allow() {
 				return next(ctx, method, req)
 			}
-			msg := fmt.Sprintf("rate_limited: more than %d tool calls and resource reads per minute; retry later", int(l.capacity))
+			msg := fmt.Sprintf("%s: more than %d tool calls and resource reads per minute; retry later", reasonRateLimited, int(l.capacity))
 			if method == "tools/call" {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil
+				callInfoFrom(ctx).setBlocked(reasonRateLimited)
+				return toolError(msg), nil
 			}
 			return nil, errors.New(msg)
 		}
