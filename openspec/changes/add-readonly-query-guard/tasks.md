@@ -1,35 +1,35 @@
 ## 1. SQL Guard — Lexical Layer (`internal/guard`)
-- [ ] 1.1 Build an allow/deny test corpus (table-driven): stacked queries, trailing `;`, comments before keywords, CTE writes, `ATTACH`, `PRAGMA`, `load_extension`, mixed case, keywords inside string literals and quoted identifiers
-- [ ] 1.2 Implement tokenizer aware of `'...'`, `"..."`, `` `...` ``, `[...]`, `--` and `/* */`
-- [ ] 1.3 Implement checks: single statement, first keyword `SELECT`/`WITH`, forbidden keyword list; return stable reason codes
+- [x] 1.1 Build an allow/deny test corpus (table-driven): stacked queries, trailing `;`, comments before keywords, CTE writes, `ATTACH`, `PRAGMA`, `load_extension`, mixed case, keywords inside string literals and quoted identifiers, schema-qualified names
+- [x] 1.2 Implement tokenizer aware of `'...'`, `"..."`, `` `...` ``, `[...]`, `--` and `/* */` (plus a fuzz test: never panics)
+- [x] 1.3 Implement checks: single statement, first keyword `SELECT`/`WITH`, forbidden keyword list, no `main.`/`temp.` qualifiers; return stable reason codes with a short hint
 
 ## 2. SQL Guard — Plan Layer
-- [ ] 2.1 Write failing tests: hidden table direct / in subquery / in CTE / via view; `sqlite_schema`; `pragma_table_info(...)`; `json_each` blocked by default
-- [ ] 2.2 Build root-page → table map from `sqlite_schema` at startup (tables + indexes)
-- [ ] 2.3 Run `EXPLAIN` on the wrapped query; collect `OpenRead`/`VOpen` opcodes; block non-allowlisted tables and virtual tables
-- [ ] 2.4 Collect `Column` opcodes → (table, column); implement masked-column rule (same-named output → mask; any other read → block `masked_column_reference`)
-- [ ] 2.5 Pin `modernc.org/sqlite` version; add a test asserting the EXPLAIN opcode names the guard relies on
+- [x] 2.1 Write failing tests: hidden table direct / in subquery / in CTE / via view / via join and union; `sqlite_schema`; `pragma_table_info(...)`; `json_each` blocked by default; nonexistent table indistinguishable from hidden
+- [x] 2.2 Build root-page → table map from `sqlite_schema` (tables + indexes) per query, inside the query's read transaction
+- [x] 2.3 Run `EXPLAIN` on the wrapped query; collect `OpenRead`/`ReopenIdx`/`VOpen` opcodes; block non-allowlisted tables, non-`main` databases and virtual tables
+- [x] 2.4 Masked columns: shadow CTE per table with masked columns (`'[MASKED]' AS col`), plus a plan backstop that blocks `masked_column_reference` on any `Column` read or index seek of a masked value; reject unsupported layouts (WITHOUT ROWID, generated columns, masked rowid) at startup
+- [x] 2.5 Pin `modernc.org/sqlite` version (go.mod, v1.62.0); add a test asserting the EXPLAIN opcode names the guard relies on
 
 ## 3. Query Execution & `query_readonly` Tool
-- [ ] 3.1 Implement LIMIT wrapping with `n+1` fetch, clamp, and `truncated` flag
-- [ ] 3.2 Implement timeout via `QueryContext`; test interruption with a slow recursive CTE
-- [ ] 3.3 Convert rows to JSON-safe values (BLOB → base64 with `"<blob:N bytes>"` summary, NULL → null)
-- [ ] 3.4 Register `query_readonly` with typed input/output schema; errors map to reason codes and never leak hidden names
+- [x] 3.1 Implement LIMIT wrapping with `n+1` fetch, clamp, and `truncated` flag
+- [x] 3.2 Implement timeout via `QueryContext`; test interruption with an unbounded recursive CTE
+- [x] 3.3 Convert rows to JSON-safe values (BLOB → `"<blob:N bytes>"` summary only, since BLOBs cannot be scrubbed; NULL → null; ±Inf → strings), unique column names, `columns` array for order
+- [x] 3.4 Register `query_readonly` with typed input/output schema; errors map to reason codes and never leak hidden names
 
 ## 4. PII Redaction (`internal/redact`)
-- [ ] 4.1 Write failing tests for each pattern incl. false-positive cases (Luhn-failing ids, version strings, timestamps)
-- [ ] 4.2 Implement compiled regex set + Luhn check + typed placeholders; keep patterns in one file mirroring `llm-gateway`
-- [ ] 4.3 Implement redaction stage as shared middleware for data-returning tools; populate `pii_redacted_fields`
-- [ ] 4.4 Benchmark: redacting 100 rows × 10 string columns stays under 5 ms
+- [x] 4.1 Write failing tests for each pattern incl. false-positive cases (Luhn-failing ids, version strings, timestamps, IPs)
+- [x] 4.2 Implement compiled regex set + Luhn check + typed placeholders; keep patterns in one file mirroring `llm-gateway`
+- [x] 4.3 Implement redaction as one shared result stage (`dataResult`) for data-returning tools; populate `pii_redacted_fields` (scrubbed or `[MASKED]` columns)
+- [x] 4.4 Benchmark: redacting 100 rows × 10 string columns stays under 5 ms (worst case, PII in every cell: ~4.6 ms)
 
 ## 5. Audit Ledger (`internal/audit`)
-- [ ] 5.1 Write failing tests: allowed/blocked/rate-limited rows written; chain verifies; tampered row detected; same-path refusal
-- [ ] 5.2 Create schema + WAL; capture `clientInfo.name` from `initialize`
-- [ ] 5.3 Implement hash chain (canonical JSON, SHA-256, genesis `prev_hash` of 64 zeros)
-- [ ] 5.4 Wrap all tool handlers with audit middleware; fail closed on write error
-- [ ] 5.5 Add `-verify-audit` CLI mode; log head hash on shutdown
+- [x] 5.1 Write failing tests: allowed/blocked/rate-limited rows written; chain verifies; tampered/deleted row detected; same-path and hard-link refusal; concurrent writers
+- [x] 5.2 Create schema + WAL; capture `clientInfo.name` from `initialize`
+- [x] 5.3 Implement hash chain (canonical JSON incl. row id, SHA-256, genesis `prev_hash` of 64 zeros)
+- [x] 5.4 Wrap all tool handlers with audit middleware (outermost, so rate-limited calls are recorded); fail closed on write error
+- [x] 5.5 Add `-verify-audit` CLI mode; log head hash on shutdown
 
 ## 6. Verification
-- [ ] 6.1 `go test -race ./...` green; ≥80% coverage on `guard` and `redact`
-- [ ] 6.2 Adversarial pass in MCP Inspector: try each bypass from the corpus by hand and confirm blocks + audit rows
-- [ ] 6.3 Confirm the target DB file's mtime and checksum are unchanged after a full test session
+- [x] 6.1 `go test -race ./...` green; ≥80% coverage on `guard` and `redact` (90% and 94%)
+- [x] 6.2 Adversarial pass with the MCP Inspector CLI against the built binary: each bypass from the corpus blocked, masked values only `[MASKED]`, every call in the audit ledger, `-verify-audit` OK
+- [x] 6.3 Confirm the target DB file's mtime and checksum are unchanged after a full test session

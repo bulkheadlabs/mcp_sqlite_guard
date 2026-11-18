@@ -51,7 +51,7 @@ func OpenReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 		return nil, fmt.Errorf("target db %s is a directory", path)
 	}
 
-	dsn := fmt.Sprintf("%s?mode=ro&_query_only=1&_busy_timeout=%d", fileURI(abs), busyTimeout.Milliseconds())
+	dsn := fmt.Sprintf("%s?mode=ro&_query_only=1&_busy_timeout=%d", FileURI(abs), busyTimeout.Milliseconds())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open target db %s: %w", path, err)
@@ -70,9 +70,9 @@ func OpenReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 	return &DB{sql: db}, nil
 }
 
-// fileURI turns an absolute path into a SQLite "file:" URI. The "file:" form
+// FileURI turns an absolute path into a SQLite "file:" URI. The "file:" form
 // is required for SQLite to honour mode=ro.
-func fileURI(abs string) string {
+func FileURI(abs string) string {
 	p := filepath.ToSlash(abs)
 	if !strings.HasPrefix(p, "/") { // Windows drive path, e.g. C:/x
 		p = "/" + p
@@ -80,6 +80,10 @@ func fileURI(abs string) string {
 	r := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
 	return "file://" + r.Replace(p)
 }
+
+// Conn returns a dedicated connection from the read-only pool. The caller
+// must close it.
+func (d *DB) Conn(ctx context.Context) (*sql.Conn, error) { return d.sql.Conn(ctx) }
 
 // Close closes the database.
 func (d *DB) Close() error { return d.sql.Close() }

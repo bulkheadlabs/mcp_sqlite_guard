@@ -28,6 +28,9 @@ CREATE TABLE api_keys (
     key         TEXT NOT NULL
 );
 
+-- A view over the hidden table: reading it must be blocked like the table.
+CREATE VIEW key_owners AS SELECT owner_email FROM api_keys;
+
 INSERT INTO jobs (id, source, status, payload, ingest_secret, attempts, created_at) VALUES
     (1, 'stripe',  'delivered', '{"customer":"jane@example.com","amount":4200}',      'whsec_live_aaaa1111', 1, 1763420000),
     (2, 'stripe',  'failed',    '{"customer":"bob@example.org","phone":"+1 415 555 0100"}', 'whsec_live_bbbb2222', 5, 1763420060),

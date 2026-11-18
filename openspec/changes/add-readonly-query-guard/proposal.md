@@ -7,13 +7,14 @@ and unaccountable access. This change (Milestone 2 of the PoC plan) adds the cor
 the product: a policy-guarded `query_readonly` tool whose output is redacted and audited.
 
 ## What Changes
-- MCP tool `query_readonly` (`sql`, optional `limit`) returning compact JSON rows plus metadata (`rows_returned`, `truncated`, `pii_redacted_fields`).
+- MCP tool `query_readonly` (`sql`, optional `limit`) returning compact JSON rows plus metadata (`columns`, `rows_returned`, `truncated`, `pii_redacted_fields`).
 - SQL policy guard: single statement only, must start with `SELECT`/`WITH`, no write/DDL/`ATTACH`/`PRAGMA` keywords, only allowlisted tables (verified via SQLite's own query plan, not regex).
 - Mandatory outer `LIMIT` wrapping with limit clamped to `max_rows`, plus query timeout.
-- Redaction stage applied to every tool result that contains row data: explicit `masked_columns` and regex scrubbing for emails, phone numbers, card numbers, bearer tokens/API keys.
+- Masked columns replaced with `"[MASKED]"` before the query reads them (shadow CTEs), with a query-plan backstop.
+- Redaction stage applied to every tool result that contains row data: regex scrubbing for emails, phone numbers, card numbers, bearer tokens/API keys.
 - Tamper-evident audit ledger (`audit.db`) recording every `tools/call`, including blocked ones, with a SHA-256 hash chain.
 
 ## Impact
 - Affected specs (all new): `readonly-query`, `pii-redaction`, `audit-log`
-- Affected code: `internal/guard/`, `internal/redact/`, `internal/audit/`, `internal/server/` (tool registration + middleware)
+- Affected code: `internal/guard/`, `internal/redact/`, `internal/audit/`, `internal/server/` (tool registration + middleware), `cmd/mcp-sqlite-guard` (`-verify-audit`, ledger wiring)
 - Depends on: `add-mcp-server-skeleton`

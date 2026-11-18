@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
 	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
@@ -32,8 +34,17 @@ func testConfig(t *testing.T, rateLimit int) *config.Config {
 	}
 }
 
-// connect builds the server for cfg and returns a connected in-memory client.
+// connect builds the server for cfg, auditing to a fresh ledger, and returns
+// a connected in-memory client.
 func connect(t *testing.T, cfg *config.Config) *mcp.ClientSession {
+	t.Helper()
+	cs, _ := connectWith(t, cfg, nil)
+	return cs
+}
+
+// connectWith is connect with an explicit Auditor; nil means a fresh ledger,
+// whose path is returned.
+func connectWith(t *testing.T, cfg *config.Config, a Auditor) (*mcp.ClientSession, string) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sqlitedb.OpenReadOnly(ctx, cfg.Database.TargetDBPath, time.Second)
@@ -41,7 +52,20 @@ func connect(t *testing.T, cfg *config.Config) *mcp.ClientSession {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	srv := New(Options{Config: cfg, DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test"})
+	var ledgerPath string
+	if a == nil {
+		ledgerPath = filepath.Join(t.TempDir(), "audit.db")
+		l, err := audit.Open(ctx, ledgerPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		a = l
+	}
+	srv, err := New(ctx, Options{Config: cfg, DB: db, Audit: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {
@@ -53,7 +77,7 @@ func connect(t *testing.T, cfg *config.Config) *mcp.ClientSession {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
-	return cs
+	return cs, ledgerPath
 }
 
 func TestSchemaResource(t *testing.T) {
@@ -150,8 +174,12 @@ func TestHiddenTableNotInToolList(t *testing.T) {
 	if strings.Contains(string(raw), testutil.HiddenTable) {
 		t.Fatalf("tools/list leaks hidden table: %s", raw)
 	}
-	if len(tools.Tools) != 1 || tools.Tools[0].Name != "list_tables" {
-		t.Fatalf("tools = %+v", tools.Tools)
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	if strings.Join(names, ",") != "list_tables,query_readonly" {
+		t.Fatalf("tools = %v", names)
 	}
 }
 

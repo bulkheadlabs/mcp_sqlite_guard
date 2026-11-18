@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Audit Every Tool Call
-The server SHALL record every `tools/call` invocation, whether successful, blocked, rate-limited, or failed, in a SQLite database at `server.audit_db_path` with fields `timestamp` (UTC, RFC 3339), `client_name`, `tool_name`, `raw_sql`, `rows_returned`, `duration_ms`, and `blocked_reason` (empty when allowed).
+The server SHALL record every `tools/call` invocation, whether successful, blocked, rate-limited, or failed, in a SQLite database at `server.audit_db_path` with fields `ts` (call start, UTC, RFC 3339), `client_name`, `tool_name`, `raw_sql`, `rows_returned`, `duration_ms`, and `blocked_reason` (empty when allowed).
 
 #### Scenario: Allowed query
 - **WHEN** `query_readonly` returns 12 rows in 8 ms for client `claude-ai`
@@ -10,6 +10,10 @@ The server SHALL record every `tools/call` invocation, whether successful, block
 #### Scenario: Blocked query
 - **WHEN** a query is blocked with reason `table_not_allowed`
 - **THEN** an audit row exists with `rows_returned = 0` and `blocked_reason = 'table_not_allowed'`
+
+#### Scenario: Rate-limited call
+- **WHEN** a tool call is refused by the rate limiter
+- **THEN** an audit row exists with `blocked_reason = 'rate_limited'`
 
 ### Requirement: Separate Audit Database
 The audit ledger MUST be stored in a database file separate from the target database, and the target database MUST never be opened for writing to support auditing.
