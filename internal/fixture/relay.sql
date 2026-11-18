@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_jobs_route_idem ON jobs(route, idempotency_key);
 CREATE INDEX IF NOT EXISTS ix_jobs_due ON jobs(status, next_run_at);
 
--- Offsets are in hours before now_ms.t.
+-- Offsets are in hours before now_ms.t. One dead letter is fresh (updated_h 0),
+-- so "what failed in the last hour?" has an answer in the demo.
 WITH now_ms(t) AS (SELECT unixepoch() * 1000)
 INSERT INTO jobs (route, idempotency_key, payload, status, attempts, last_status_code, last_error, next_run_at, locked_at, created_at, updated_at)
 SELECT route, idem, CAST(payload AS BLOB), status, attempts, code, err,
@@ -32,7 +33,7 @@ FROM now_ms, (
   UNION ALL SELECT 'stripe', 'evt_004', '{"card":"4111 1111 1111 1111"}', 'dead_letter', 5, 503, 'upstream 503 Service Unavailable after 5 attempts', 6, 8, 6
   UNION ALL SELECT 'stripe', 'evt_005', '{"customer":"dave@example.com"}', 'dead_letter', 5, 503, 'upstream 503 Service Unavailable after 5 attempts', 3, 5, 3
   UNION ALL SELECT 'lead_capture', 'lead_101', '{"email":"erin@example.com","phone":"+1 415 555 0100"}', 'completed', 1, 201, NULL, 4, 4, 4
-  UNION ALL SELECT 'lead_capture', 'lead_102', '{"email":"frank@example.com"}', 'dead_letter', 3, 400, 'upstream 400: invalid email frank@example.com', 2, 3, 2
+  UNION ALL SELECT 'lead_capture', 'lead_102', '{"email":"frank@example.com"}', 'dead_letter', 3, 400, 'upstream 400: invalid email frank@example.com', 0, 3, 0
   UNION ALL SELECT 'lead_capture', 'lead_103', '{"email":"grace@example.com"}', 'completed', 1, 201, NULL, 2, 2, 2
   UNION ALL SELECT 'github', 'gh_9001', '{"repo":"velocebackend/webhook-relay"}', 'completed', 1, 200, NULL, 1, 1, 1
   UNION ALL SELECT 'github', 'gh_9002', '{"repo":"velocebackend/llm-gateway"}', 'pending', 2, 502, 'dial tcp: connection refused', 0, 1, 0
