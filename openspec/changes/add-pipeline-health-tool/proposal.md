@@ -11,9 +11,9 @@ Milestone 3 of the PoC plan: wiring the binary into Claude Desktop / Cursor and 
 - New optional config section `health.checks`: named, operator-authored read queries with a `:since` parameter; ships with presets for the `webhook-relay` and `llm-gateway` schemas.
 - Health checks run through the same guard, row cap, timeout, redaction and audit pipeline as `query_readonly`, and are validated at startup.
 - README with install, `config.yaml` reference, Claude Desktop / Cursor `mcp.json` snippets, HTTP-mode example, security model, and a demo transcript.
-- Release build for linux/darwin/windows (amd64/arm64) via CI.
+- Release build for linux/darwin/windows (amd64/arm64), produced locally with checksums.
 
 ## Impact
 - Affected specs (new): `pipeline-health`
-- Affected code: `internal/health/`, `internal/config/` (new `health` section), `internal/server/`, `README.md`, `examples/`, `.github/workflows/release.yml`
+- Affected code: `internal/health/`, `internal/config/` (new `health` section), `internal/server/`, `README.md`, `examples/`, `Makefile` (release target)
 - Depends on: `add-mcp-server-skeleton`, `add-readonly-query-guard`

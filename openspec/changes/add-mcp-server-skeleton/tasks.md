@@ -2,7 +2,7 @@
 - [x] 1.1 `go mod init github.com/velocebackend/mcp_sqlite_guard`; add `go-sdk/mcp` (v1.8.0), `modernc.org/sqlite` (v1.62.0), `go.yaml.in/yaml/v3`
 - [x] 1.2 Add `.gitignore` (binaries, `*.db`, `*.db-wal`, `*.db-shm`, `dist/`), `.editorconfig` (LF), `Makefile` with `build`, `test`, `vet`, `lint`
 - [x] 1.3 Add `internal/fixture` (embedded `fixture.sql`, also used by `tools/mkdemo`) + `internal/testutil` helper that builds a temp SQLite DB with `jobs`, `dead_letters`, and a hidden `api_keys` table seeded with fake PII
-- [x] 1.4 CI workflow (`.github/workflows/ci.yml`), one job to keep billed minutes low: gofmt, `go vet`, `staticcheck`, `go test -race ./...`, cross-build linux/darwin/windows × amd64/arm64 with `CGO_ENABLED=0`; superseded runs are cancelled
+- [x] 1.4 Local checks instead of hosted CI: gofmt, `go vet`, `staticcheck` (pinned), `go test -race ./...`, `CGO_ENABLED=0` cross-builds for linux/darwin/windows × amd64/arm64 (a GitHub Actions workflow briefly existed in PR #1 and was removed: checks run locally)
 
 ## 2. Configuration (`internal/config`)
 - [x] 2.1 Write failing tests: valid file, missing file, unknown key, defaults, each validation rule

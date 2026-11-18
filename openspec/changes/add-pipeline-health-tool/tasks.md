@@ -21,7 +21,7 @@
 ## 4. Documentation & Release
 - [ ] 4.1 `README.md`: pitch, architecture diagram, install, config reference, `mcp.json` snippets (stdio + HTTP), security model and its limits, `-verify-audit`, demo
 - [ ] 4.2 `SECURITY.md`: threat model summary and how to report issues
-- [ ] 4.3 Release workflow: `CGO_ENABLED=0` builds for linux/darwin/windows × amd64/arm64 with checksums, triggered on tags
+- [ ] 4.3 Local release build (`make release`): `CGO_ENABLED=0` builds for linux/darwin/windows × amd64/arm64 with SHA-256 checksums in `dist/`
 - [ ] 4.4 Tag `v0.1.0`
 
 ## 5. Verification

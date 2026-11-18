@@ -26,7 +26,7 @@ connection cannot.
 - **Error messages:** blocked queries return a short, stable reason code (`not_select`, `multiple_statements`, `forbidden_keyword`, `table_not_allowed`, `masked_column_reference`, `timeout`, `rate_limited`) and never echo hidden table names or raw SQLite errors that might contain them.
 
 ## Risks / Trade-offs
-- EXPLAIN output format is not a stable public API across SQLite versions → pin `modernc.org/sqlite` version; guard tests run against the pinned version in CI and fail loudly if opcodes change.
+- EXPLAIN output format is not a stable public API across SQLite versions → pin `modernc.org/sqlite` version; guard tests run against the pinned version in the local test run and fail loudly if opcodes change.
 - Regex PII scrubbing has false positives/negatives → documented as best-effort second line; explicit `masked_columns` is the primary control.
 - Hash chain proves tampering only if the latest hash is anchored elsewhere → PoC logs the head hash to stderr on shutdown; external anchoring is out of scope.
 - Synchronous audit writes add latency (~1 ms) → acceptable.
