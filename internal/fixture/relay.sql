@@ -35,8 +35,8 @@ FROM now_ms, (
   UNION ALL SELECT 'lead_capture', 'lead_101', '{"email":"erin@example.com","phone":"+1 415 555 0100"}', 'completed', 1, 201, NULL, 4, 4, 4
   UNION ALL SELECT 'lead_capture', 'lead_102', '{"email":"frank@example.com"}', 'dead_letter', 3, 400, 'upstream 400: invalid email frank@example.com', 0, 3, 0
   UNION ALL SELECT 'lead_capture', 'lead_103', '{"email":"grace@example.com"}', 'completed', 1, 201, NULL, 2, 2, 2
-  UNION ALL SELECT 'github', 'gh_9001', '{"repo":"velocebackend/webhook-relay"}', 'completed', 1, 200, NULL, 1, 1, 1
-  UNION ALL SELECT 'github', 'gh_9002', '{"repo":"velocebackend/llm-gateway"}', 'pending', 2, 502, 'dial tcp: connection refused', 0, 1, 0
-  UNION ALL SELECT 'github', 'gh_9003', '{"repo":"velocebackend/mcp-sqlite-guard"}', 'pending', 0, NULL, NULL, 0, 0, 0
+  UNION ALL SELECT 'github', 'gh_9001', '{"repo":"bulkheadlabs/webhook-relay"}', 'completed', 1, 200, NULL, 1, 1, 1
+  UNION ALL SELECT 'github', 'gh_9002', '{"repo":"bulkheadlabs/llm-gateway"}', 'pending', 2, 502, 'dial tcp: connection refused', 0, 1, 0
+  UNION ALL SELECT 'github', 'gh_9003', '{"repo":"bulkheadlabs/mcp-sqlite-guard"}', 'pending', 0, NULL, NULL, 0, 0, 0
   UNION ALL SELECT 'shopify', 'order_77', '{"order":77,"token":"Bearer sk-live-abc123def456"}', 'processing', 1, NULL, NULL, 0, 0, 0
 );

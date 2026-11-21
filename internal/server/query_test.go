@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/audit"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 func callQuery(t *testing.T, cs *mcp.ClientSession, args map[string]any) (*mcp.CallToolResult, dataOutput) {

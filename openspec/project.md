@@ -14,7 +14,7 @@ Goals:
 - Zero runtime friction: no Python/Node/CGO, one static binary, works offline.
 
 Source of truth for the original idea: `golang_mcp_sqlite_guard_poc_plan.md`.
-Repository: https://github.com/velocebackend/mcp_sqlite_guard
+Repository: https://github.com/bulkheadlabs/mcp_sqlite_guard
 
 ## Tech Stack
 - Go (module targets the latest stable Go; developed on Go 1.27)

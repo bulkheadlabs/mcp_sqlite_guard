@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/sqlitedb"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 func openRO(t *testing.T, path string) *sqlitedb.DB {

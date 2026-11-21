@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/audit"
 )
 
 // Auditor records tool calls. *audit.Ledger implements it.

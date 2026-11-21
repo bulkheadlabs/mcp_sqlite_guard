@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
 )
 
 func TestSetPathIsLiteral(t *testing.T) {

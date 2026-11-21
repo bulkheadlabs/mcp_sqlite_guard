@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 func openFixture(t *testing.T) (*DB, string) {

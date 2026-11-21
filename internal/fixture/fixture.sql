@@ -34,7 +34,7 @@ CREATE VIEW key_owners AS SELECT owner_email FROM api_keys;
 INSERT INTO jobs (id, source, status, payload, ingest_secret, attempts, created_at) VALUES
     (1, 'stripe',  'delivered', '{"customer":"jane@example.com","amount":4200}',      'whsec_live_aaaa1111', 1, 1763420000),
     (2, 'stripe',  'failed',    '{"customer":"bob@example.org","phone":"+1 415 555 0100"}', 'whsec_live_bbbb2222', 5, 1763420060),
-    (3, 'github',  'pending',   '{"repo":"velocebackend/webhook-relay"}',             'ghsec_cccc3333',      0, 1763420120),
+    (3, 'github',  'pending',   '{"repo":"bulkheadlabs/webhook-relay"}',             'ghsec_cccc3333',      0, 1763420120),
     (4, 'shopify', 'failed',    '{"order":1001,"card":"4111 1111 1111 1111"}',         'shpss_dddd4444',      5, 1763420180);
 
 INSERT INTO dead_letters (id, job_id, reason, created_at) VALUES

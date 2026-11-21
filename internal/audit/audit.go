@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/sqlitedb"
 )
 
 // Genesis is the prev_hash of the first row.

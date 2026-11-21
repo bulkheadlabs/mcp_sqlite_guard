@@ -1,4 +1,4 @@
-module github.com/velocebackend/mcp_sqlite_guard
+module github.com/bulkheadlabs/mcp_sqlite_guard
 
 go 1.27.2
 

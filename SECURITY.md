@@ -30,7 +30,7 @@ Known limits are listed in the README under "Security model → Limits".
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately to the maintainers of
-`velocebackend/mcp_sqlite_guard` (for example through GitHub's private vulnerability reporting
+`bulkheadlabs/mcp_sqlite_guard` (for example through GitHub's private vulnerability reporting
 on the repository), not in a public issue. Include the configuration (redacted), the client or
 query that triggers the problem, and what was exposed. We aim to acknowledge reports within a
 few working days.

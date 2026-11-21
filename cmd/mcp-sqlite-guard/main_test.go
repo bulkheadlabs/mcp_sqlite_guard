@@ -17,7 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 const testToken = "test-token-123"

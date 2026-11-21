@@ -14,10 +14,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/examples"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/fixture"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/examples"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/fixture"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 // presetConfig loads an embedded preset and points it at a fresh fixture.

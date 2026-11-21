@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/fixture"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/fixture"
 )
 
 // HiddenTable is a table present in the fixture that tests never allowlist.

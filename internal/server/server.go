@@ -12,9 +12,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/guard"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/guard"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/sqlitedb"
 )
 
 // SchemaURI is the URI of the schema resource.

@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/guard"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/guard"
 )
 
 // HealthToolName is the name of the preset health tool.

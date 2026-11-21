@@ -14,10 +14,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/velocebackend/mcp_sqlite_guard/internal/audit"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/config"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/sqlitedb"
-	"github.com/velocebackend/mcp_sqlite_guard/internal/testutil"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/audit"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/sqlitedb"
+	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/testutil"
 )
 
 func testConfig(t *testing.T, rateLimit int) *config.Config {
