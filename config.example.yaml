@@ -15,7 +15,7 @@ database:
   allowed_tables:                 # only these tables are visible to the model
     - "jobs"
   masked_columns: []              # "table.column" values that always read as "[MASKED]", e.g. ["jobs.idempotency_key"]
-  pii_redaction: true             # regex scrubbing of emails, phones, cards, tokens
+  pii_redaction: true             # scrub emails, phones, cards, SSNs, tokens
 
 # Optional: the get_pipeline_health tool (zero-SQL summary for the model). Omit the
 # section and the tool is not offered. Every check runs through the same guard as

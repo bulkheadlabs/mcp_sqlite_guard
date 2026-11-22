@@ -30,7 +30,14 @@ audit ledger. It ships with presets for the `webhook-relay` and `llm-gateway` da
 ## Install
 
 Download a release binary (built locally with `make release`, checked with `SHA256SUMS`), or
-build from source with Go 1.27+ (no CGO, no C compiler):
+build from source with Go 1.27+ (no CGO, no C compiler). The shared
+[`guardkit`](https://github.com/bulkheadlabs/guardkit) module (PII detector, audit hash chain,
+token check, rate limiter) is private, so Go fetches it over SSH; once per machine:
+
+```sh
+go env -w GOPRIVATE='github.com/bulkheadlabs/*'
+git config --global url."git@github.com:bulkheadlabs/".insteadOf "https://github.com/bulkheadlabs/"
+```
 
 ```sh
 go build -trimpath -o mcp-sqlite-guard ./cmd/mcp-sqlite-guard
@@ -55,7 +62,7 @@ refuses to start when the policy does not match the database.
 | `database.query_timeout_ms` | `2000` | per-query timeout (100..60000) |
 | `database.allowed_tables` | required | the only tables the model can see or read |
 | `database.masked_columns` | `[]` | `table.column` values that always read as `"[MASKED]"` |
-| `database.pii_redaction` | `true` | replace emails, phones, cards and secrets with `[EMAIL]`, `[PHONE]`, `[CARD]`, `[SECRET]` |
+| `database.pii_redaction` | `true` | replace emails, phones, cards, US social security numbers and secrets with `[EMAIL]`, `[PHONE]`, `[CARD]`, `[SSN]`, `[SECRET]` (see [PII redaction](#pii-redaction)) |
 | `health.time_format` | `unix_ms` | how `:since` is bound; must match how the column stores time: `unix_ms`, `unix` (seconds), `datetime` (SQLite's `datetime()` text, `2026-11-17 12:00:00`) or `iso8601` (`2026-11-17T12:00:00Z`) |
 | `health.checks` | none | `{name, description, sql}` list for `get_pipeline_health`; `sql` may use `:since` |
 
@@ -161,8 +168,9 @@ Layers, outermost first:
    placeholder; a plan check refuses anything that still reads the stored value.
 6. **Row cap and timeout.** Every query runs as `SELECT * FROM (<query>) LIMIT max_rows+1`
    under `query_timeout_ms`.
-7. **PII redaction.** Regex scrubbing of every string cell, card numbers in integer cells, and
-   error hints (SQLite errors can quote cell values).
+7. **PII redaction.** Pattern-based scrubbing of every string cell, card numbers in integer
+   cells, and error hints (SQLite errors can quote cell values), with the detector shared by all
+   Bulkhead Labs guards (see [PII redaction](#pii-redaction)).
 8. **Read-only connection.** `mode=ro` plus `PRAGMA query_only`, checked at startup; the target
    file is never opened for writing.
 9. **Audit.** Every tool call (allowed, refused, rate-limited or failed) is appended to
@@ -177,10 +185,30 @@ mcp-sqlite-guard -config relay.yaml -verify-audit
 # audit ledger ./relay_audit.db: OK, 1234 rows verified, head 9f2c…
 ```
 
+### PII redaction
+
+With `database.pii_redaction: true` (the default), values are replaced by the PII detector in
+[`guardkit`](https://github.com/bulkheadlabs/guardkit) (`pii`, redact mode), the same one
+`llm-gateway` and `mcp-docs-guard` use:
+
+| Found | Becomes |
+|---|---|
+| email addresses | `[EMAIL]` |
+| phone numbers: international with 10+ digits (`+1 415 555 0100`), North American (`(415) 555-0100`), national trunk-prefixed (`020 7946 0958`) | `[PHONE]` |
+| card numbers: 13-19 digits in whole digit groups, first digit 2-6, Luhn-valid; also INTEGER cells | `[CARD]` |
+| US social security numbers (`123-45-6789`) | `[SSN]` |
+| bearer tokens, `key=value` secrets (`api_key=…`, `"password": "…"`), OpenAI/Anthropic `sk-` keys, Stripe, GitHub, Slack, AWS and Google keys, JWTs, long random-looking tokens | `[SECRET]` |
+
+Changes from releases before guardkit (v0.1.0 and earlier): SSNs, JWTs, Google API keys,
+trunk-prefixed phone numbers and long random-looking tokens are now redacted; a card number is
+found as whole digit groups, so one next to other numbers (`order 12 4111…`) is caught;
+international numbers need 10 or more digits (`+1 555-0132` is no longer redacted); `sk-` keys
+need 16 or more characters after `sk-`.
+
 ### Limits
 
-- Regex PII redaction is best effort; `masked_columns` and the table allowlist are the real
-  controls. BLOB values are never returned, only `"<blob:N bytes>"`.
+- Pattern-based PII redaction is best effort (it does not find names or postal addresses);
+  `masked_columns` and the table allowlist are the real controls. BLOB values are never returned, only `"<blob:N bytes>"`.
 - The hash chain proves tampering only relative to a head hash kept elsewhere; the server logs
   the head on shutdown, and anchoring it is up to you. Deleting the newest rows is not
   detectable without that anchor.

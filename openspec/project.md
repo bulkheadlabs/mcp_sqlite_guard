@@ -21,6 +21,7 @@ Repository: https://github.com/bulkheadlabs/mcp_sqlite_guard
 - MCP: official Go SDK `github.com/modelcontextprotocol/go-sdk/mcp` (stdio + Streamable HTTP transports)
 - SQLite driver: `modernc.org/sqlite` (pure Go, no CGO, so the binary cross-compiles and runs anywhere)
 - Config: YAML (`config.yaml`) via a single YAML library (`go.yaml.in/yaml/v3` or `gopkg.in/yaml.v3`)
+- Shared guard code: `github.com/bulkheadlabs/guardkit` (private; once per machine `go env -w GOPRIVATE='github.com/bulkheadlabs/*'` and `git config --global url."git@github.com:bulkheadlabs/".insteadOf "https://github.com/bulkheadlabs/"`, so Go fetches it over SSH)
 - Standard library for everything else (`net/http`, `log/slog`, `crypto/sha256`, `regexp`, `flag`)
 - Dev tooling: MCP Inspector (`npx @modelcontextprotocol/inspector`) for manual testing only
 
@@ -43,11 +44,17 @@ internal/server           MCP server, tools (list_tables, query_readonly, get_pi
                           shared redaction stage, audit + rate-limit middleware, HTTP bearer auth
 internal/guard            SQL policy: lexical checks, query-plan allowlist, masking shadows, LIMIT wrapping, execution
 internal/sqlitedb         read-only connection, schema introspection
-internal/redact           regex PII scrubbing, masked-value reporting
-internal/audit            audit.db ledger with hash chain
+internal/redact           row redaction over guardkit/pii: masked-value reporting, integer card cells, pii_redacted_fields
+internal/audit            audit.db row fields over guardkit's hash-chained ledger
 internal/fixture          seeded databases: synthetic guard fixture, real webhook-relay and llm-gateway schemas
 examples/                 health-check presets (embedded, also used by tests and tools/mkdemo)
 tools/mkdemo, tools/release   demo databases + configs; local cross-platform release builds
+
+github.com/bulkheadlabs/guardkit (shared with llm-gateway and mcp-docs-guard)
+  pii                     PII detection and placeholder redaction
+  audit                   SHA-256 hash-chained SQLite ledger with caller-defined columns
+  tokenauth, ratelimit    constant-time bearer token check; token bucket (one global bucket here)
+  sqlitex                 SQLite file: URIs
 ```
 
 - Defense in depth: the guard rejects bad SQL, *and* the connection is physically read-only (`mode=ro` + `PRAGMA query_only=ON`), so a guard bug alone cannot cause a write.
@@ -55,7 +62,7 @@ tools/mkdemo, tools/release   demo databases + configs; local cross-platform rel
 - Tool output is compact JSON; no free-form prose in tool results.
 
 ### Testing Strategy
-- Table-driven unit tests for `guard` (allow/deny corpus incl. bypass attempts: comments, stacked queries, CTE writes, `ATTACH`, `PRAGMA`, case tricks), `redact`, and `config`.
+- Table-driven unit tests for `guard` (allow/deny corpus incl. bypass attempts: comments, stacked queries, CTE writes, `ATTACH`, `PRAGMA`, case tricks), `redact` (row logic plus a regression corpus; the detector itself is tested in guardkit), and `config`.
 - Integration tests build a temp SQLite fixture DB and exercise tools through an in-memory MCP client/server pair from the go-sdk.
 - HTTP transport tests use `httptest` to cover bearer auth (missing, wrong, correct token).
 - `go test -race ./...` must pass; target ≥80% coverage on `guard` and `redact`.
@@ -72,7 +79,7 @@ tools/mkdemo, tools/release   demo databases + configs; local cross-platform rel
   - `llm-gateway`: request logs (e.g. `request_logs` with prompts, provider, cost, latency).
 - These tables contain customer PII (emails, phones) and secrets (ingest secrets, API keys) in payload/prompt columns.
 - Primary consumers are LLMs: responses must be small, structured, and deterministic to save tokens.
-- The PII scrubber should mirror the patterns used in `llm-gateway` so both products redact consistently.
+- PII detection is guardkit's shared detector, also used by `llm-gateway` and `mcp-docs-guard`, so the products redact consistently; detection changes are made in guardkit, not here.
 
 ## Important Constraints
 - Never open the target database read-write; never execute more than one statement per call.
@@ -86,5 +93,6 @@ tools/mkdemo, tools/release   demo databases + configs; local cross-platform rel
 ## External Dependencies
 - `github.com/modelcontextprotocol/go-sdk` — MCP protocol, transports, bearer-auth helpers.
 - `modernc.org/sqlite` — pure-Go SQLite.
+- `github.com/bulkheadlabs/guardkit` — shared PII detector, audit hash chain, token check, rate limiter, SQLite URIs (private module, fetched over SSH).
 - YAML parser (single dependency).
 - MCP clients used for verification: Claude Desktop, Cursor, MCP Inspector.

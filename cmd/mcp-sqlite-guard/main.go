@@ -165,12 +165,16 @@ func runStdio(ctx context.Context, srv *mcp.Server, env runEnv) error {
 }
 
 func runHTTP(ctx context.Context, srv *mcp.Server, addr, token string, env runEnv) error {
+	handler, err := server.HTTPHandler(srv, token)
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	httpSrv := &http.Server{
-		Handler:           server.HTTPHandler(srv, token),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	env.logger.Info("listening", "addr", ln.Addr().String(), "endpoint", "/mcp")

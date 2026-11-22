@@ -246,49 +246,12 @@ func TestListingIsNotRateLimited(t *testing.T) {
 	}
 }
 
-func TestLimiterRefills(t *testing.T) {
-	now := time.Unix(0, 0)
-	l := newLimiter(60, func() time.Time { return now })
-	for i := 0; i < 60; i++ {
-		if !l.Allow() {
-			t.Fatalf("call %d denied within burst", i+1)
-		}
-	}
-	if l.Allow() {
-		t.Fatal("call 61 allowed without refill")
-	}
-	now = now.Add(time.Second) // 60/min => one token per second
-	if !l.Allow() {
-		t.Fatal("token not refilled after one second")
-	}
-	if l.Allow() {
-		t.Fatal("only one token should have been refilled")
-	}
-}
-
-func TestLimiterAllowN(t *testing.T) {
-	now := time.Unix(0, 0)
-	l := newLimiter(10, func() time.Time { return now })
-	for i := range 2 {
-		if !l.AllowN(4) {
-			t.Fatalf("AllowN(4) #%d denied; 8 of 10 tokens should be available", i+1)
-		}
-	}
-	if l.AllowN(4) {
-		t.Fatal("AllowN(4) with 2 tokens left must be refused")
-	}
-	if !l.AllowN(2) {
-		t.Fatal("a refused AllowN must not consume tokens")
-	}
-	now = now.Add(time.Minute) // full again
-	if !l.AllowN(50) || l.Allow() {
-		t.Fatal("a cost above capacity is capped at capacity and empties the bucket")
-	}
-}
-
 func TestBearerAuth(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h := BearerAuth("s3cret", ok)
+	h, err := BearerAuth("s3cret", ok)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name   string
 		header string
@@ -298,6 +261,7 @@ func TestBearerAuth(t *testing.T) {
 		{"wrong", "Bearer nope", http.StatusUnauthorized},
 		{"wrong scheme", "Basic s3cret", http.StatusUnauthorized},
 		{"prefix of token", "Bearer s3cre", http.StatusUnauthorized},
+		{"empty token", "Bearer ", http.StatusUnauthorized},
 		{"correct", "Bearer s3cret", http.StatusTeapot},
 		{"case-insensitive scheme", "bearer s3cret", http.StatusTeapot},
 	}
@@ -316,5 +280,15 @@ func TestBearerAuth(t *testing.T) {
 				t.Fatalf("missing WWW-Authenticate: Bearer header")
 			}
 		})
+	}
+}
+
+func TestBearerAuthRefusesEmptyToken(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	if _, err := BearerAuth("", ok); err == nil {
+		t.Fatal("BearerAuth accepted an empty token")
+	}
+	if _, err := HTTPHandler(nil, ""); err == nil {
+		t.Fatal("HTTPHandler accepted an empty token")
 	}
 }

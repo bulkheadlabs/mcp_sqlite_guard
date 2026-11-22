@@ -15,7 +15,7 @@ What the server protects against:
 | Reading tables outside the allowlist, including via subqueries, CTEs, views, `sqlite_schema` or table-valued functions | query-plan check on every b-tree and virtual table the SQLite program opens; views refused |
 | Learning which hidden tables exist | missing and hidden tables give the same answer; errors never name hidden objects |
 | Leaking secret columns, directly or through filters, joins or functions (oracle attacks) | masking at the source with shadow CTEs, plus a plan check on reads of the stored value |
-| Leaking PII into the model's context | regex scrubbing of results and error hints (best effort) |
+| Leaking PII into the model's context | pattern-based scrubbing of results and error hints with the shared guardkit detector (best effort) |
 | Unbounded results or runaway queries | row cap, per-query timeout, rate limit |
 | Unauthorised remote access | bearer token on HTTP (constant-time compare), loopback by default |
 | Covering tracks | append-only SHA-256 hash-chained audit ledger in a separate file; `-verify-audit` |
