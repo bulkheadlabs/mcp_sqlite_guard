@@ -3,6 +3,7 @@ module github.com/bulkheadlabs/mcp_sqlite_guard
 go 1.27.2
 
 require (
+	github.com/bulkheadlabs/guardkit v0.1.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.62.0

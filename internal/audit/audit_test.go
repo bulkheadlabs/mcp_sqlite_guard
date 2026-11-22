@@ -2,7 +2,10 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -229,5 +232,49 @@ func TestOpenRefusesNonLedger(t *testing.T) {
 	var mode string
 	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "delete" {
 		t.Fatalf("journal_mode = %q (%v), want delete", mode, err)
+	}
+}
+
+// TestCanonicalFormUnchanged pins the hashed form to what this package wrote
+// before it moved to guardkit: SHA-256(prev_hash || JSON of the row with
+// fields in this order), so ledgers from earlier releases still verify.
+func TestCanonicalFormUnchanged(t *testing.T) {
+	l, path := openLedger(t)
+	ctx := context.Background()
+	e := Entry{
+		Time: t0.Add(1500 * time.Millisecond), Client: `claude "ai"`, Tool: "query_readonly",
+		SQL: "SELECT '<a>' & x FROM jobs -- é\n", Rows: 3, DurationMS: 42, Blocked: "",
+	}
+	if err := l.Append(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	type canonical struct { // the pre-guardkit struct, field for field
+		ID         int64  `json:"id"`
+		TS         string `json:"ts"`
+		Client     string `json:"client_name"`
+		Tool       string `json:"tool_name"`
+		SQL        string `json:"raw_sql"`
+		Rows       int64  `json:"rows_returned"`
+		DurationMS int64  `json:"duration_ms"`
+		Blocked    string `json:"blocked_reason"`
+	}
+	b, err := json.Marshal(canonical{1, "2026-11-18T10:00:01.5Z", e.Client, e.Tool, e.SQL, 3, 42, ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(append([]byte(Genesis), b...))
+	want := hex.EncodeToString(sum[:])
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var got string
+	if err := db.QueryRow(`SELECT hash FROM audit_log WHERE id = 1`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("row hash = %s, want %s (canonical %s)", got, want, b)
 	}
 }

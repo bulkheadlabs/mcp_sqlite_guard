@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, registered as "sqlite"
+
+	"github.com/bulkheadlabs/guardkit/sqlitex"
 )
 
 // maxOpenConns bounds the pool: each modernc connection carries its own page
@@ -51,7 +53,8 @@ func OpenReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 		return nil, fmt.Errorf("target db %s is a directory", path)
 	}
 
-	dsn := fmt.Sprintf("%s?mode=ro&_query_only=1&_busy_timeout=%d", FileURI(abs), busyTimeout.Milliseconds())
+	// The "file:" URI form is required for SQLite to honour mode=ro.
+	dsn := fmt.Sprintf("%s?mode=ro&_query_only=1&_busy_timeout=%d", sqlitex.FileURI(abs), busyTimeout.Milliseconds())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open target db %s: %w", path, err)
@@ -68,17 +71,6 @@ func OpenReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 		return nil, fmt.Errorf("target db %s: PRAGMA query_only is %d, refusing to continue", path, queryOnly)
 	}
 	return &DB{sql: db}, nil
-}
-
-// FileURI turns an absolute path into a SQLite "file:" URI. The "file:" form
-// is required for SQLite to honour mode=ro.
-func FileURI(abs string) string {
-	p := filepath.ToSlash(abs)
-	if !strings.HasPrefix(p, "/") { // Windows drive path, e.g. C:/x
-		p = "/" + p
-	}
-	r := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
-	return "file://" + r.Replace(p)
 }
 
 // Conn returns a dedicated connection from the read-only pool. The caller

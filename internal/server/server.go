@@ -12,6 +12,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bulkheadlabs/guardkit/ratelimit"
+
 	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/config"
 	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/guard"
 	"github.com/bulkheadlabs/mcp_sqlite_guard/internal/sqlitedb"
@@ -74,15 +76,15 @@ func New(ctx context.Context, opts Options) (*mcp.Server, error) {
 		Instructions: "Read-only, policy-guarded access to a SQLite database. " +
 			"Read the sqlite://schema resource or call list_tables to see the allowlisted tables, " +
 			"then call query_readonly with one SELECT statement. " +
-			"Masked columns always read as \"[MASKED]\"; emails, phone numbers, card numbers and secrets " +
-			"in results are replaced with [EMAIL], [PHONE], [CARD] and [SECRET]. " +
+			"Masked columns always read as \"[MASKED]\"; emails, phone numbers, card numbers, social security numbers " +
+			"and secrets in results are replaced with [EMAIL], [PHONE], [CARD], [SSN] and [SECRET]. " +
 			"Every tool call is audited.",
 		Logger:       opts.Logger,
 		Capabilities: &mcp.ServerCapabilities{}, // no logging capability
 	})
 
 	if limit := opts.Config.Server.RateLimit(); limit > 0 {
-		srv.AddReceivingMiddleware(rateLimitMiddleware(newLimiter(limit, time.Now), h.requestCost))
+		srv.AddReceivingMiddleware(rateLimitMiddleware(ratelimit.New(limit, nil), h.requestCost))
 	}
 	// Added last, so it wraps the rate limiter and audits refused calls too.
 	srv.AddReceivingMiddleware(auditMiddleware(opts.Audit, opts.Logger, time.Now))
